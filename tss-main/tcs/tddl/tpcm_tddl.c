@@ -463,7 +463,11 @@ static int tddl_probe(struct platform_device *pdev)
 		return ret; 
 	}
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+	tpcm_tddl_cdev_class = class_create ("tpcm_ttd");
+#else
 	tpcm_tddl_cdev_class = class_create (THIS_MODULE, "tpcm_ttd");
+#endif
 	if(IS_ERR (tpcm_tddl_cdev_class)){  
 		ret = PTR_ERR(tpcm_tddl_cdev_class); 
 		printk ("[%s:%d]class_create hter (%d)!\n", __func__, __LINE__, ret); 

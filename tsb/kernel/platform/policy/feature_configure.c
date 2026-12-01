@@ -1,8 +1,12 @@
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kthread.h>
 #include <linux/uaccess.h>
 #include <linux/fs.h>
 #include <linux/namei.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+#include <linux/mnt_idmapping.h>
+#endif
 #include "feature_configure.h"
 #include "../utils/debug.h"
 #include "../notify/notify.h"
@@ -13,25 +17,29 @@
 #include "../../include/tcsapi/tcsk_tcm.h"
 
 
+#define READ_BUF_LEN 300
+#define TSBINFO_PATH_LEN 64
 
-
-
+static struct global_conf *gconf = NULL;
 static struct global_control_policy global_policy;
 static uint32_t g_tpcm_feature = 0;
+static uint32_t g_license_type = 0;
 static int g_valid_license = 1;
 rwlock_t global_policy_lock;
+static int g_init_flag = 0;
 
-static DEFINE_MUTEX(tsbinfo_mutex);
-static DEFINE_MUTEX(license_config_mutex);
+
+
 #define NOTICE_WHITELIST_UPDATE 10
 void (*global_feature_notify_func[FEATURE_MAX])(void) = {0};
+
 
 int get_global_feature_conf(struct global_control_policy* p_global_policy, uint32_t* p_tpcm_feature, int* p_valid_license)
 {
 	read_lock(&global_policy_lock);
 	memcpy(p_global_policy, &global_policy, sizeof(global_policy));
 	*p_tpcm_feature = g_tpcm_feature;
-	*p_valid_license = g_valid_license;
+    *p_valid_license = g_valid_license;
 	read_unlock(&global_policy_lock);
 
 	return 0;
@@ -76,6 +84,18 @@ int unregister_feature_conf_notify(int type, void *func)
 }
 EXPORT_SYMBOL(unregister_feature_conf_notify);
 
+static inline uint64_t htonll(uint64_t val)
+{
+    int a = 0x01;
+    char * p = (char*) & a;
+    if(*p == 1){
+        return (((uint64_t)htonl(val)) << 32) + htonl(val >> 32);
+    }else{
+        return val;
+    }
+}
+
+
 
 void update_conf(void)
 {
@@ -91,11 +111,12 @@ void update_conf(void)
 }
 
 
+
 int update_global_policy(struct global_control_policy *p_policy_global)
 {
 	static unsigned int program_control = 0;
 	struct notify entry;
-	
+	int ret;
 
 	write_lock(&global_policy_lock);
 	global_policy.be_size = NTOHL(p_policy_global->be_size);
@@ -111,8 +132,7 @@ int update_global_policy(struct global_control_policy *p_policy_global)
 	 */
 
 	if( program_control == 0 && global_policy.be_program_control == 1 )
-	{	
-		int ret;
+	{
 		memset(&entry, 0, sizeof(struct notify));
 		entry.type = NOTICE_WHITELIST_UPDATE; 
 		entry.length = 2;
@@ -159,8 +179,7 @@ static long ioctl_reload_global_policy(unsigned long param)
 	}
 
 	update_global_policy(&policy_global);
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], global reload policy success\n", __func__);
-
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], global reload policy success\n", __func__);
 
 	update_conf();
 
@@ -180,7 +199,8 @@ static long ioctl_update_global_policy(unsigned long param)
 	}
 
 	update_global_policy(&policy_global);
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], global update policy success\n", __func__);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], global update policy success\n", __func__);
+
 
 	update_conf();
 
@@ -210,7 +230,9 @@ int path_mkdir(const char *parentpath,const char *childpath, umode_t mode)
         ret = PTR_ERR(dentry);
         goto out;
     }
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+#if LINUX_VERSION_CODE >=  KERNEL_VERSION(6, 6, 0)
+	ret = vfs_mkdir(&nop_mnt_idmap, d_inode(path.dentry), dentry, mode);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
    ret = vfs_mkdir(&init_user_ns,d_inode(path.dentry), dentry, mode);
   
 #else
@@ -233,13 +255,16 @@ EXPORT_SYMBOL(path_mkdir);
 
 
 
+
+
+
 int policy_linkage_init(void)
 {
 	int ret = 0;
 	struct global_control_policy policy_global = {0};
 
 	rwlock_init(&global_policy_lock);
-
+	gconf = kzalloc(sizeof(struct global_conf), GFP_KERNEL);
 
 	/* get tpcm feature */
 	ret = get_tpcm_features(&g_tpcm_feature);
@@ -250,7 +275,6 @@ int policy_linkage_init(void)
 	}
 
 
-
 	/* get global policy */
 	ret = get_global_control_policy(&policy_global);
 	if(ret)
@@ -259,30 +283,33 @@ int policy_linkage_init(void)
 		goto err_out;
 	}
 	update_global_policy(&policy_global);
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], global policy init success\n", __func__);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], global policy init success\n", __func__);
 
-	if (httcsec_io_command_register(COMMAND_UPDATE_GLOBAL_POLICY, (httcsec_io_command_func)ioctl_update_global_policy))
+	if ((ret = httcsec_io_command_register(COMMAND_UPDATE_GLOBAL_POLICY, (httcsec_io_command_func)ioctl_update_global_policy)))
 	{
 		DEBUG_MSG(HTTC_TSB_INFO,"Command NR duplicated %d.\n",COMMAND_UPDATE_GLOBAL_POLICY);
 		goto err_out;
 	}
-	if (httcsec_io_command_register(COMMAND_RELOAD_GLOBAL_POLICY, (httcsec_io_command_func)ioctl_reload_global_policy))
+	if ((ret = httcsec_io_command_register(COMMAND_RELOAD_GLOBAL_POLICY, (httcsec_io_command_func)ioctl_reload_global_policy)))
 	{
 		DEBUG_MSG(HTTC_TSB_INFO,"Command NR duplicated %d.\n",COMMAND_RELOAD_GLOBAL_POLICY);
 		goto reload_global_policy_out;
 	}
 
+
 	update_conf();
 	
 
+	g_init_flag = 1;
 	return ret;
 
-
+kthread_create_out:
 	httcsec_io_command_unregister(COMMAND_RELOAD_GLOBAL_POLICY, (httcsec_io_command_func)ioctl_reload_global_policy);
 reload_global_policy_out:
 	httcsec_io_command_unregister(COMMAND_UPDATE_GLOBAL_POLICY, (httcsec_io_command_func)ioctl_update_global_policy);
 err_out:
-	
+	if (gconf)
+		kfree(gconf);
 
 	return ret;
 }
@@ -291,8 +318,18 @@ void policy_linkage_exit(void)
 {
 	/* other steps */
 
+	if(!g_init_flag)
+	{
+		return;
+	}
 	httcsec_io_command_unregister(COMMAND_RELOAD_GLOBAL_POLICY, (httcsec_io_command_func)ioctl_reload_global_policy);
 	httcsec_io_command_unregister(COMMAND_UPDATE_GLOBAL_POLICY, (httcsec_io_command_func)ioctl_update_global_policy);
-  
+
+
+	if (gconf->lic_kthread)
+		kthread_stop(gconf->lic_kthread);
+
+	if (gconf)
+		kfree(gconf);
 
 }

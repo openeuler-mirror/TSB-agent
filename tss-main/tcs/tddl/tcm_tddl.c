@@ -277,7 +277,11 @@ int tcm_tddl_init(void)
 		return ret; 
 	}
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+	tcm_tddl_cdev_class = class_create ("tcm_ttd");
+#else
 	tcm_tddl_cdev_class = class_create (THIS_MODULE, "tcm_ttd");
+#endif
 	if(IS_ERR (tcm_tddl_cdev_class)){  
 		ret = PTR_ERR(tcm_tddl_cdev_class); 
 		printk ("[%s:%d]class_create hter (%d)!\n", __func__, __LINE__, ret); 

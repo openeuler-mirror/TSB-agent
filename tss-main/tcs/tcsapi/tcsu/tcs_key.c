@@ -1180,6 +1180,7 @@ static int tcs_utils_read_dir(char *path,struct key_node *node, unsigned int *le
 	filename = dirpath + CMD_DEFAULT_ALLOC_SIZE;
 	encryptfilename = filename + CMD_DEFAULT_ALLOC_SIZE;
 	encryptfilenamefull = encryptfilename + CMD_DEFAULT_ALLOC_SIZE;
+	char tmp[CMD_DEFAULT_ALLOC_SIZE] = {};
 	
 	while(1)
 	{			
@@ -1193,7 +1194,9 @@ static int tcs_utils_read_dir(char *path,struct key_node *node, unsigned int *le
 					sprintf(filename,"%s/%s",path,Dirent->d_name);
 					memset (encryptfilenamefull, 0, CMD_DEFAULT_ALLOC_SIZE);
 					memcpy(encryptfilename,filename,strlen((const char *)filename) - 4);
-					sprintf(encryptfilenamefull,"%sencrypt",encryptfilename);					
+					memset(tmp, 0, CMD_DEFAULT_ALLOC_SIZE);
+					sprintf(tmp,"%sencrypt",encryptfilename);
+					memcpy(encryptfilenamefull,tmp,strlen(tmp));
 					if (NULL == (fp = fopen (filename, "rb"))){
 						httc_util_pr_error(" Open file faliure %s.\n", filename);
 						continue;						
@@ -2465,13 +2468,16 @@ static int tcs_seal_data_dirlocked(unsigned char *key_path,unsigned char *ibuffe
 	
 	cur_key_path = buf;
 	seal_key_info_file = cur_key_path + CMD_DEFAULT_ALLOC_SIZE;
+	char tmp[CMD_DEFAULT_ALLOC_SIZE] = {};
 
 	//if(0 != (ret = tcs_util_sem_get (TCS_SEM_INDEX_KEY))) goto out_free;
 	if(0 != (ret = tcs_utils_analysis_keypath(key_path, key_name, &number,(unsigned char *) cur_key_path))){
 		goto out_free;
 	}
 	
-	sprintf((char *)seal_key_info_file,"%s%s/%s.info",cur_key_path,key_path + USED_PATH,key_name[number -1]);	
+	memset(tmp, 0, CMD_DEFAULT_ALLOC_SIZE);
+	sprintf(tmp,"%s%s/%s.info",cur_key_path,key_path + USED_PATH,key_name[number -1]);
+	memcpy((char *)seal_key_info_file,tmp,strlen(tmp));
 	seal_key_info = httc_util_file_read_full((const char *) seal_key_info_file, (unsigned long *)&datalen);
 	if(seal_key_info == NULL){
 		httc_util_pr_error("path error! %s\n",key_path);
@@ -2555,13 +2561,16 @@ static int tcs_unseal_data_dirlocked(unsigned char *key_path,unsigned char *ibuf
 	
 	cur_key_path = buf;
 	seal_key_info_file = cur_key_path + CMD_DEFAULT_ALLOC_SIZE;
+	char tmp[CMD_DEFAULT_ALLOC_SIZE] = {};
 	
 	//if(0 != (ret = tcs_util_sem_get (TCS_SEM_INDEX_KEY))) goto out_free;
 	if(0 != (ret = tcs_utils_analysis_keypath(key_path, key_name, &number,(unsigned char *) cur_key_path))) {
 		goto out_free;
 	}
 	
-	sprintf((char *)seal_key_info_file,"%s%s/%s.info",cur_key_path,key_path + USED_PATH,key_name[number -1]);
+	memset(tmp, 0, CMD_DEFAULT_ALLOC_SIZE);
+	sprintf(tmp,"%s%s/%s.info",cur_key_path,key_path + USED_PATH,key_name[number -1]);
+	memcpy((char *)seal_key_info_file,tmp,strlen(tmp));
 	seal_key_info = httc_util_file_read_full((const char *) seal_key_info_file, (unsigned long *)&datalen);
 	if(seal_key_info == NULL){
 		httc_util_pr_error("path error! %s\n",key_path);
@@ -3164,6 +3173,7 @@ int tcs_change_leaf_auth(unsigned char *key_path,unsigned char *oldpasswd,unsign
 	policyfilename = cur_key_path + CMD_DEFAULT_ALLOC_SIZE;		//CMD_DEFAULT_ALLOC_SIZE
 	keyfilename = policyfilename + CMD_DEFAULT_ALLOC_SIZE;		//CMD_DEFAULT_ALLOC_SIZE
 	encyrptkey_name = keyfilename + CMD_DEFAULT_ALLOC_SIZE;		//CMD_DEFAULT_ALLOC_SIZE
+	char tmp[CMD_DEFAULT_ALLOC_SIZE] = {};
 	key_name = (unsigned char **)(encyrptkey_name + CMD_DEFAULT_ALLOC_SIZE);	//CMD_DEFAULT_ALLOC_SIZE/2
 	outbuffer = encyrptkey_name + CMD_DEFAULT_ALLOC_SIZE + CMD_DEFAULT_ALLOC_SIZE/2;	//CMD_DEFAULT_ALLOC_SIZE/4
 	encyrptdata = outbuffer + CMD_DEFAULT_ALLOC_SIZE/4; //CMD_DEFAULT_ALLOC_SIZE/4
@@ -3172,7 +3182,9 @@ int tcs_change_leaf_auth(unsigned char *key_path,unsigned char *oldpasswd,unsign
 	if(0 != (ret = tcs_utils_analysis_keypath(key_path, key_name, &number,(unsigned char *) cur_key_path))) {
 		goto out_release;
 	}
-	sprintf((char *)encyrptkey_name, "%s%s/%s.encrypt", cur_key_path,key_path + USED_PATH, key_name[number - 1]);
+	memset(tmp, 0, CMD_DEFAULT_ALLOC_SIZE);
+	sprintf((char *)tmp, "%s%s/%s.encrypt", cur_key_path,key_path + USED_PATH, key_name[number - 1]);
+	memcpy(encyrptkey_name,tmp,strlen(tmp));
 	NODEAUTH(parauth)
 	TCM_setlog(0);	
 	if(0 != (ret = TCM_Open())) goto out_release;
@@ -3186,7 +3198,9 @@ int tcs_change_leaf_auth(unsigned char *key_path,unsigned char *oldpasswd,unsign
 		}else if(i == number - 1){
 		
 			memset(keyfilename,0,CMD_DEFAULT_ALLOC_SIZE);	
-			sprintf((char *)keyfilename, "%s%s.key", cur_key_path, key_name[i]);
+			memset(tmp, 0, CMD_DEFAULT_ALLOC_SIZE);
+			sprintf((char *)tmp, "%s%s.key", cur_key_path, key_name[i]);
+			memcpy(keyfilename,tmp,strlen(tmp));
 			keyblob = httc_util_file_read_full((const char *)keyfilename, (unsigned long *)&datalen);
 			if(keyblob == NULL){
 				httc_util_pr_error("read key file fail %s!\n",keyfilename);		
@@ -3210,7 +3224,9 @@ int tcs_change_leaf_auth(unsigned char *key_path,unsigned char *oldpasswd,unsign
 			
 			/**change policy**/
 			memset(policyfilename,0,CMD_DEFAULT_ALLOC_SIZE);	
-			sprintf((char *)policyfilename, "%s%s.policy", cur_key_path, key_name[i]);
+			memset(tmp, 0, CMD_DEFAULT_ALLOC_SIZE);
+			sprintf(tmp, "%s%s.policy", cur_key_path, key_name[i]);
+			memcpy(policyfilename,tmp,strlen(tmp));
 			policy = httc_util_file_read_full((const char *)policyfilename, (unsigned long *)&datalen);
 			if(policy){
 				bakflag = policy->policy_flags;
@@ -3914,6 +3930,7 @@ int tcs_emigrate_keytree(const char *keypath, unsigned char *passwd,	unsigned ch
 	migkeyfilename = (char *)cur_key_path + CMD_DEFAULT_ALLOC_SIZE;
 	key_name = (unsigned char **)(migkeyfilename  + CMD_DEFAULT_ALLOC_SIZE);	
 	encblob = (unsigned char *)migkeyfilename + CMD_DEFAULT_ALLOC_SIZE + CMD_DEFAULT_ALLOC_SIZE/4;
+	char tmp[CMD_DEFAULT_ALLOC_SIZE] = {};
 	rnblob = encblob + CMD_DEFAULT_ALLOC_SIZE/4;
 	outblob = rnblob + CMD_DEFAULT_ALLOC_SIZE/4;
 	
@@ -3964,7 +3981,9 @@ int tcs_emigrate_keytree(const char *keypath, unsigned char *passwd,	unsigned ch
 	}
 	
 	/**Get pauth and mauth**/
-	sprintf(migkeyfilename,"%s%s.info",cur_key_path,key_name[number - 1]);
+	memset(tmp, 0, CMD_DEFAULT_ALLOC_SIZE);
+	sprintf(tmp,"%s%s.info",cur_key_path,key_name[number - 1]);
+	memcpy(migkeyfilename,tmp,strlen(tmp));
 	ret = TCM_ReadFile((const char *)migkeyfilename, (unsigned char **)&info, &infolen);
 	if(ret){
        httc_util_pr_error(" Coulnot read keyinfo from file.\n");
@@ -3989,7 +4008,9 @@ int tcs_emigrate_keytree(const char *keypath, unsigned char *passwd,	unsigned ch
 
 	/**Get migrate key**/
 	memset(migkeyfilename,0,CMD_DEFAULT_ALLOC_SIZE);	
-	sprintf(migkeyfilename,"%s%s.key",cur_key_path,key_name[number - 1]);
+	memset(tmp, 0, CMD_DEFAULT_ALLOC_SIZE);
+	sprintf(tmp,"%s%s.key",cur_key_path,key_name[number - 1]);
+	memcpy(migkeyfilename,tmp,strlen(tmp));
 //	printf("key:%s\n",migkeyfilename);
 	ret = TCM_ReadKeyfile(migkeyfilename,&migkey);
 	if(ret){
@@ -4131,6 +4152,7 @@ int tcs_immigrate_keytree(const char *keypath, unsigned char *pbuffer, int buf_l
 	cur_key_name = outblob + CMD_DEFAULT_ALLOC_SIZE/2;
 	import_path = cur_key_name + CMD_DEFAULT_ALLOC_SIZE/4;
 	migblob = import_path + CMD_DEFAULT_ALLOC_SIZE/4;
+	char tmp[CMD_DEFAULT_ALLOC_SIZE] = {};
 	
 	/**Key	immigration**/
 	memcpy(&in_len,pbuffer + usedlen,sizeof(uint32_t));
@@ -4200,7 +4222,9 @@ int tcs_immigrate_keytree(const char *keypath, unsigned char *pbuffer, int buf_l
 	}
 	/**Create key three**/
 	if(number > 0){
-		sprintf((char *)import_path,"%s/%s",keypath,cur_key_name);  
+		memset(tmp, 0, CMD_DEFAULT_ALLOC_SIZE);
+		sprintf(tmp,"%s/%s",keypath,cur_key_name);
+		memcpy((char *)import_path,tmp,strlen(tmp));
 	}else{
 		import_path = (unsigned char *)keypath;
 	}
@@ -4214,7 +4238,9 @@ int tcs_immigrate_keytree(const char *keypath, unsigned char *pbuffer, int buf_l
 	/**Save keyblob**/
 	memset(filename,0,CMD_DEFAULT_ALLOC_SIZE);
 //	printf("cur_key_name:%s cur_key_path:%s \n",cur_key_name,cur_key_path);
-	sprintf((char *)filename, "%s%s/%s.key", cur_key_path, cur_key_name,cur_key_name);
+	memset(tmp, 0, CMD_DEFAULT_ALLOC_SIZE);
+	sprintf((char *)tmp, "%s%s/%s.key", cur_key_path, cur_key_name,cur_key_name);
+	memcpy((char *)filename,tmp,strlen(tmp));
 
 	ret = TCM_ReadKeyfile((const char *)filename,&key);
 	if(ret){
@@ -4233,7 +4259,9 @@ int tcs_immigrate_keytree(const char *keypath, unsigned char *pbuffer, int buf_l
 	keyblen = TCM_WriteKey(&keybuf, &key);
 	
 	memset(filename,0,CMD_DEFAULT_ALLOC_SIZE);	
-	sprintf((char *)filename, "%s%s/%s.key", cur_key_path, cur_key_name,cur_key_name);	
+	memset(tmp, 0, CMD_DEFAULT_ALLOC_SIZE);
+	sprintf((char *)tmp, "%s%s/%s.key", cur_key_path, cur_key_name,cur_key_name);
+	memcpy((char *)filename,tmp,strlen(tmp));
 	ret = httc_util_file_write((const char *)filename, (const char *)keybuf.buffer, (unsigned int)keyblen);
 	if(ret != keyblen){
 		httc_util_pr_error(" Writing file fail!\n");
@@ -4247,7 +4275,9 @@ int tcs_immigrate_keytree(const char *keypath, unsigned char *pbuffer, int buf_l
 	
 	/** Save pubkey **/	
 	memset(filename,0,CMD_DEFAULT_ALLOC_SIZE);
-	sprintf((char *)filename, "%s%s/%s.pub", cur_key_path, cur_key_name,cur_key_name);
+	memset(tmp, 0, CMD_DEFAULT_ALLOC_SIZE);
+	sprintf((char *)tmp, "%s%s/%s.pub", cur_key_path, cur_key_name,cur_key_name);
+	memcpy((char *)filename,tmp,strlen(tmp));
 	ret = httc_util_file_write((const char *)filename, (const char *)key.pub.pubKey.modulus, 
 															(unsigned int)key.pub.pubKey.keyLength);
 	if(ret != key.pub.pubKey.keyLength){

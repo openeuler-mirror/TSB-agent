@@ -16,6 +16,11 @@
 #endif
 #include <linux/jhash.h>
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+#include <linux/mmap_lock.h>
+#endif
+
+
 #include "process_identity.h"
 #include "tpcm/tpcmif.h"
 #include "utils/debug.h"
@@ -89,19 +94,31 @@ static struct process_identity_feature_conf process_identity_feature;
 
 int is_special_kernel_version(void)
 {
-	//“‘œ¬œÓƒøƒ⁄¥Êº∆À„hash”ÎŒƒº˛≤…ºØhash≤ª“ª÷¬£¨Õ®π˝Œƒº˛º∆À„hash
-	//CONFIG_CSKY£∫±ºÕº2700œÓƒø    CONFIG_PAGE_SIZE_16KB£∫ƒœ»3310œÓƒø°¢∞¡ÕÿœÓƒø
+	//‰ª•‰∏ãÈ°πÁõÆÂÜÖÂ≠òËÆ°ÁÆóhash‰∏éÊñá‰ª∂ÈááÈõÜhash‰∏ç‰∏ÄËá¥ÔºåÈÄöËøáÊñá‰ª∂ËÆ°ÁÆóhash
+	//CONFIG_CSKYÔºöÂ•îÂõæ2700È°πÁõÆ    CONFIG_PAGE_SIZE_16KBÔºöÂçóÁëû3310È°πÁõÆ„ÄÅÂÇ≤ÊãìÈ°πÁõÆ
 #if defined(CONFIG_CSKY) || defined(CONFIG_PAGE_SIZE_16KB)
 	return 1;
 #endif
 	//if (strcmp(CONFIG_DEFAULT_HOSTNAME, "NARI")==0) {
-	//	//ƒœ»3310œÓƒø£¨Œƒº˛hash”Îƒ⁄¥Êº∆À„hash≤ª“ª÷¬
+	//	//ÂçóÁëû3310È°πÁõÆÔºåÊñá‰ª∂hash‰∏éÂÜÖÂ≠òËÆ°ÁÆóhash‰∏ç‰∏ÄËá¥
 	//	return 1;
 	//}
 
 	return 0;
 }
 
+void print_policy_process_ids(void)
+{
+	struct list_head *pos = NULL;
+	struct policy_process_identity *p_policy_process_identity = NULL;
+
+	list_for_each(pos, &g_list_policy_process_identity)
+	{
+		p_policy_process_identity = list_entry(pos, struct policy_process_identity, list);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], g_list_policy_process_identity name[%s]\n", __func__, p_policy_process_identity->item.name);
+		//DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], g_list_policy_process_identity name[%s] hash[%s]\n", __func__, p_policy_process_identity->item.name, p_policy_process_identity->item.hash);
+	}
+}
 
 int check_policy_process_ids_repeat(char *hash, int lenth)
 {
@@ -118,10 +135,10 @@ int check_policy_process_ids_repeat(char *hash, int lenth)
 	return 0;
 }
 
-//≤ﬂ¬‘
+//Á≠ñÁï•
 int parse_policy_process_ids(char *p, int length)
 {
-	struct process_identity *p_item;
+	struct process_identity *p_item = NULL;
 
 	p_item = (struct process_identity *)p;
 	while(length>0)
@@ -129,7 +146,7 @@ int parse_policy_process_ids(char *p, int length)
 		int item_len = 0, hash_len = 0;
 		struct policy_process_identity *p_policy_process_identity_item = NULL;
 
-		//◊™ªª◊÷Ω⁄–Ú
+		//ËΩ¨Êç¢Â≠óËäÇÂ∫è
 		p_item->be_hash_length = NTOHS(p_item->be_hash_length);
 		p_item->be_lib_number = NTOHS(p_item->be_lib_number);
 
@@ -143,19 +160,19 @@ int parse_policy_process_ids(char *p, int length)
 		p_policy_process_identity_item = kzalloc(sizeof(struct policy_process_identity), GFP_KERNEL);
 		if (!p_policy_process_identity_item)
 		{
-			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc error!\n", __func__);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc hter!\n", __func__);
 			return -1;
 		}
-		p_policy_process_identity_item->item.name = kzalloc(p_item->name_length + 1, GFP_KERNEL);  //º”1£¨Œ™¡À∑¿÷π√˚◊÷◊÷∑˚¥Æ≥§∂»√ª”–∞¸∫¨"\0"
+		p_policy_process_identity_item->item.name = kzalloc(p_item->name_length + 1, GFP_KERNEL);  //Âä†1Ôºå‰∏∫‰∫ÜÈò≤Ê≠¢ÂêçÂ≠óÂ≠óÁ¨¶‰∏≤ÈïøÂ∫¶Ê≤°ÊúâÂåÖÂê´"\0"
 		if (!p_policy_process_identity_item->item.name)
 		{
-			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc error!\n", __func__);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc hter!\n", __func__);
 			return -1;
 		}
 		p_policy_process_identity_item->item.hash = kzalloc(hash_len, GFP_KERNEL);
 		if (!p_policy_process_identity_item->item.hash)
 		{
-			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc error!\n", __func__);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc hter!\n", __func__);
 			return -1;
 		}
 
@@ -167,17 +184,17 @@ int parse_policy_process_ids(char *p, int length)
 		memcpy(p_policy_process_identity_item->item.name, p_item->data+hash_len, p_item->name_length);
 
 		list_add(&p_policy_process_identity_item->list, &g_list_policy_process_identity);
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], g_list_policy_process_identity add process_ids policy name[%s] success\n", __func__, p_policy_process_identity_item->item.name);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], g_list_policy_process_identity add process_ids policy name[%s] success\n", __func__, p_policy_process_identity_item->item.name);
 
 		item_len = sizeof(struct process_identity) + p_item->name_length + hash_len;
-		BYTE4_ALIGNMENT(item_len);  //¥¶¿Ì4◊÷Ω⁄∂‘∆ÎµƒŒ Ã‚
+		BYTE4_ALIGNMENT(item_len);  //Â§ÑÁêÜ4Â≠óËäÇÂØπÈΩêÁöÑÈóÆÈ¢ò
 		p_item = (struct process_identity *)((char*)p_item + item_len);
 		length -= item_len;
 	}
 
 	if (length!=0)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], length[%d] error!\n", __func__, length);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], length[%d] hter!\n", __func__, length);
 	}
 	//print_policy_process_ids();
 
@@ -192,11 +209,11 @@ int policy_tcs_get_process_ids(void)
 	ret = get_process_ids(&p, &item_count, &length);
 	if (ret)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], tcsk_get_process_ids ret[%x] error!\n", __func__, ret);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], tcsk_get_process_ids ret[%x] hter!\n", __func__, ret);
 		return -1;
 	}
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], get_process_ids ret[%x] item_count[%d] length[%d]\n", __func__, ret, item_count, length);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_process_ids ret[%x] item_count[%d] length[%d]\n", __func__, ret, item_count, length);
 
 	parse_policy_process_ids((char *)p, length);
 
@@ -207,7 +224,7 @@ int policy_tcs_get_process_ids(void)
 
 int parse_policy_process_roles(char *p, int length)
 {
-	struct process_role *p_item;
+	struct process_role *p_item = NULL;
 	int j=0;
 
 	p_item = (struct process_role *)p;
@@ -219,19 +236,19 @@ int parse_policy_process_roles(char *p, int length)
 		struct policy_process_role *p_policy_process_role_item = kzalloc(sizeof(struct policy_process_role), GFP_KERNEL);
 		if (!p_policy_process_role_item)
 		{
-			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc policy_process_role error!\n", __func__);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc policy_process_role hter!\n", __func__);
 			return -1;
 		}
 
-		//◊™ªª◊÷Ω⁄–Ú
+		//ËΩ¨Êç¢Â≠óËäÇÂ∫è
 		p_item->be_name_length = NTOHL(p_item->be_name_length);
 		p_item->be_members_length = NTOHL(p_item->be_members_length);
 		p_item->be_members_number = NTOHL(p_item->be_members_number);
 
-		p_policy_process_role_item->item.name = kzalloc(p_item->be_name_length + 1, GFP_KERNEL);  //º”1£¨Œ™¡À∑¿÷π√˚◊÷◊÷∑˚¥Æ≥§∂»√ª”–∞¸∫¨"\0"
+		p_policy_process_role_item->item.name = kzalloc(p_item->be_name_length + 1, GFP_KERNEL);  //Âä†1Ôºå‰∏∫‰∫ÜÈò≤Ê≠¢ÂêçÂ≠óÂ≠óÁ¨¶‰∏≤ÈïøÂ∫¶Ê≤°ÊúâÂåÖÂê´"\0"
 		if (!p_policy_process_role_item->item.name)
 		{
-			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc be_name_length error!\n", __func__);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc be_name_length hter!\n", __func__);
 			return -1;
 		}
 		memcpy(p_policy_process_role_item->item.name, p_item->members, p_item->be_name_length);
@@ -239,25 +256,25 @@ int parse_policy_process_roles(char *p, int length)
 		p_policy_process_role_item->item.members = kzalloc(sizeof(char *) * p_item->be_members_number, GFP_KERNEL);
 		if (!p_policy_process_role_item->item.members)
 		{
-			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc be_members_number[%d] error!\n", __func__, p_item->be_members_number);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc be_members_number[%d] hter!\n", __func__, p_item->be_members_number);
 			return -1;
 		}
 
 		p_process_role_member = p_item->members + p_item->be_name_length;
 		for (j=0; j<p_item->be_members_number; j++)
 		{
-			char *role_member_name;
+			char *role_member_name = NULL;
 			struct role_member *p_role_member = (struct role_member *)p_process_role_member;
 
 			role_member_name = kzalloc(p_role_member->length+1, GFP_KERNEL);
 			if (!role_member_name)
 			{
-				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc role_member name error!\n", __func__);
+				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc role_member name hter!\n", __func__);
 				return -1;
 			}
 			memcpy(role_member_name, p_role_member->name, p_role_member->length);
 			p_policy_process_role_item->item.members[j] = role_member_name;
-			DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], g_list_policy_process_role add process_role policy role_member_name[%s]\n", __func__, p_policy_process_role_item->item.members[j]);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], g_list_policy_process_role add process_role policy role_member_name[%s]\n", __func__, p_policy_process_role_item->item.members[j]);
 
 			p_process_role_member = p_process_role_member + sizeof(struct role_member) + p_role_member->length;
 		}
@@ -266,17 +283,17 @@ int parse_policy_process_roles(char *p, int length)
 		INIT_LIST_HEAD(&p_policy_process_role_item->list);
 
 		list_add(&p_policy_process_role_item->list, &g_list_policy_process_role);
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], g_list_policy_process_role add process_role policy name[%s] success\n", __func__, p_policy_process_role_item->item.name);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], g_list_policy_process_role add process_role policy name[%s] success\n", __func__, p_policy_process_role_item->item.name);
 
 		item_len = sizeof(struct process_role) + p_item->be_name_length + p_item->be_members_length;
-		BYTE4_ALIGNMENT(item_len);  //¥¶¿Ì4◊÷Ω⁄∂‘∆ÎµƒŒ Ã‚
+		BYTE4_ALIGNMENT(item_len);  //Â§ÑÁêÜ4Â≠óËäÇÂØπÈΩêÁöÑÈóÆÈ¢ò
 		p_item = (struct process_role *)((char*)p_item + item_len);
 		length -= item_len;
 	}
 
 	if (length!=0)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], length[%d] error!\n", __func__, length);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], length[%d] hter!\n", __func__, length);
 	}
 
 	return 0;
@@ -290,11 +307,11 @@ int policy_tcs_get_process_roles(void)
 	ret = get_process_roles(&p, &item_count, &length);
 	if (ret)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], tcsk_get_process_roles ret[%x] error!\n", __func__, ret);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], tcsk_get_process_roles ret[%x] hter!\n", __func__, ret);
 		return -1;
 	}
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], get_process_roles ret[%x] item_count[%d] length[%d]\n", __func__, ret, item_count, length);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_process_roles ret[%x] item_count[%d] length[%d]\n", __func__, ret, item_count, length);
 
 	parse_policy_process_roles((char *)p, length);
 
@@ -318,7 +335,7 @@ void clean_policy_list_process_ids(void)
 		kfree(p_policy_process_identity);
 	}
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], process_ids policy clean success\n", __func__);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], process_ids policy clean success\n", __func__);
 }
 
 long ioctl_process_ids_set_policy(unsigned long param)
@@ -331,7 +348,7 @@ long ioctl_process_ids_set_policy(unsigned long param)
 	ret =copy_from_user(&general_policy, (void *)param, sizeof(general_policy));
 	if (ret) 
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], copy_from_user process_ids policy error! ret[%d]\n", __func__, ret);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], copy_from_user process_ids policy hter! ret[%d]\n", __func__, ret);
 		return -1;
 	}
 	if (!general_policy.length)
@@ -339,7 +356,7 @@ long ioctl_process_ids_set_policy(unsigned long param)
 		write_lock(&policy_process_identity_lock);
 		clean_policy_list_process_ids();
 		write_unlock(&policy_process_identity_lock);
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], policy length is 0, clean process_ids policy success\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], policy length is 0, clean process_ids policy success\n", __func__);
 		return 0;
 	}
 	
@@ -347,18 +364,18 @@ long ioctl_process_ids_set_policy(unsigned long param)
 	p_buff = vmalloc(general_policy.length);
 	if (!p_buff)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], vmalloc error! process_ids policy length[%d]\n", __func__, general_policy.length);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], vmalloc hter! process_ids policy length[%d]\n", __func__, general_policy.length);
 		return -1;
 	}
 
 	ret =copy_from_user(p_buff, general_policy.data, general_policy.length);
 	if (ret) 
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], copy_from_user dmeasure update policy failed!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], copy_from_user dmeasure update policy hter!\n", __func__);
 		vfree(p_buff);
 		return -1;
 	}
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], process_ids_set_policy length[%d]\n", __func__, general_policy.length);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], process_ids_set_policy length[%d]\n", __func__, general_policy.length);
 
 	write_lock(&policy_process_identity_lock);
 	clean_policy_list_process_ids();
@@ -367,7 +384,7 @@ long ioctl_process_ids_set_policy(unsigned long param)
 
 	vfree(p_buff);
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], process_ids_set_policy success\n", __func__);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], process_ids_set_policy success\n", __func__);
 
 	return 0;
 }
@@ -379,7 +396,7 @@ long ioctl_process_ids_reload_policy(unsigned long param)
 	policy_tcs_get_process_ids();
 	write_unlock(&policy_process_identity_lock);
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], process_ids_reload_policy success\n", __func__);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], process_ids_reload_policy success\n", __func__);
 
 	return 0;
 }
@@ -404,7 +421,7 @@ void clean_policy_list_process_roles(void)
 		kfree(p_policy_process_role);
 	}
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], process_roles policy clean success\n", __func__);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], process_roles policy clean success\n", __func__);
 }
 
 long ioctl_process_roles_set_policy(unsigned long param)
@@ -416,7 +433,7 @@ long ioctl_process_roles_set_policy(unsigned long param)
 	ret =copy_from_user(&general_policy, (void *)param, sizeof(general_policy));
 	if (ret) 
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], copy_from_user process_roles policy error! ret[%d]\n", __func__, ret);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], copy_from_user process_roles policy hter! ret[%d]\n", __func__, ret);
 		return -1;
 	}
 	if (!general_policy.length)
@@ -424,25 +441,25 @@ long ioctl_process_roles_set_policy(unsigned long param)
 		write_lock(&policy_process_role_lock);
 		clean_policy_list_process_roles();
 		write_unlock(&policy_process_role_lock);
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], policy length is 0, clean process_roles policy success\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], policy length is 0, clean process_roles policy success\n", __func__);
 		return 0;
 	}
 
 	p_buff = vmalloc(general_policy.length);
 	if (!p_buff)
 	{
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], vmalloc error! process_roles policy length[%d]\n", __func__, general_policy.length);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], vmalloc hter! process_roles policy length[%d]\n", __func__, general_policy.length);
 		return -1;
 	}
 
 	ret =copy_from_user(p_buff, general_policy.data, general_policy.length);
 	if (ret) 
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], copy_from_user dmeasure update policy failed!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], copy_from_user dmeasure update policy hter!\n", __func__);
 		vfree(p_buff);
 		return -1;
 	}
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], process_roles_set_policy length[%d]\n", __func__, general_policy.length);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], process_roles_set_policy length[%d]\n", __func__, general_policy.length);
 
 	write_lock(&policy_process_role_lock);
 	clean_policy_list_process_roles();
@@ -451,7 +468,7 @@ long ioctl_process_roles_set_policy(unsigned long param)
 
 	vfree(p_buff);
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], process_roles_set_policy success\n", __func__);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], process_roles_set_policy success\n", __func__);
 
 	return 0;
 }
@@ -463,7 +480,7 @@ long ioctl_process_roles_reload_policy(unsigned long param)
 	policy_tcs_get_process_roles();
 	write_unlock(&policy_process_role_lock);
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], process_roles_reload_policy success\n", __func__);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], process_roles_reload_policy success\n", __func__);
 
 	//char buf[256]={0};
 	//int len;
@@ -476,45 +493,42 @@ long ioctl_process_identity_user_interface(unsigned long param)
 {
 	struct tsb_user_interface_parameter parameter;
 	char *p_buff = NULL, *p_process_name=NULL;
-	int ret = 0;
+	int ret = 0, copy_ret=0;
 	int pid=0;
+	char process_name[256] = {0};
 	int process_name_length = 0;
 
 	ret =copy_from_user(&parameter, (void *)param, sizeof(parameter));
 	if (ret || !parameter.length) 
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], copy_from_user user interface data error! ret[%d] length[%d]\n", __func__, ret, parameter.length);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], copy_from_user user interface data hter! ret[%d] length[%d]\n", __func__, ret, parameter.length);
 		return -1;
 	}
 
 	p_buff = vmalloc(parameter.length);
 	if (!p_buff)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], vmalloc error! user interface data length[%d]\n", __func__, parameter.length);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], vmalloc hter! user interface data length[%d]\n", __func__, parameter.length);
 		return -1;
 	}
 
 	ret =copy_from_user(p_buff, parameter.data, parameter.length);
 	if (ret) 
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], copy_from_user user interface data failed!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], copy_from_user user interface data hter!\n", __func__);
 		vfree(p_buff);
 		return -1;
 	}
 	
 	switch (parameter.type) {
 	case TYPE_PROCESS_IDENTITY_VERIFY:
-
-	      
 		pid = *(int *)p_buff;
 		p_process_name = p_buff+sizeof(int);
 
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], parameter.type[%d] copy_from_user user interface pid[%d] p_process_name[%s]\n", __func__, parameter.type, pid, p_process_name);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], parameter.type[%d] copy_from_user user interface pid[%d] p_process_name[%s]\n", __func__, parameter.type, pid, p_process_name);
 		ret = tsb_verify_process(pid, p_process_name);
 		break;
 	case TYPE_PROCESS_IDENTITY_GET:
-	{
-		char process_name[256] = { 0 };
 		ret = get_process_identity(process_name, &process_name_length);
 		if(ret)
 		{
@@ -522,28 +536,24 @@ long ioctl_process_identity_user_interface(unsigned long param)
 		}
 		else
 		{
-			int copy_ret_length;
-			//◊¢“‚£∫∑µªÿ÷µŒ™0£¨≤≈ƒ‹Ω´ ˝æ›øΩ±¥µΩ”√ªßø’º‰
-			int copy_ret_data =copy_to_user((void *)parameter.data, process_name, strlen(process_name)+1);
-			DEBUG_MSG(HTTC_TSB_DEBUG,"copy_data_len %d\n",copy_ret_data);
-			copy_ret_length = copy_to_user(&parameter.length, &process_name_length, sizeof(process_name_length));
-			DEBUG_MSG(HTTC_TSB_DEBUG,"copy_len %d\n",copy_ret_length);
+			//Ê≥®ÊÑèÔºöËøîÂõûÂÄº‰∏∫0ÔºåÊâçËÉΩÂ∞ÜÊï∞ÊçÆÊã∑Ë¥ùÂà∞Áî®Êà∑Á©∫Èó¥
+			copy_ret = copy_to_user((void *)parameter.data, process_name, strlen(process_name)+1);
+			copy_ret = copy_to_user(&parameter.length, &process_name_length, sizeof(process_name_length));
 		}
 
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], parameter.type[%d] copy_to_user user process_name[%s] ret[%d]\n", __func__, parameter.type, process_name, ret);
-	}
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], parameter.type[%d] copy_to_user user process_name[%s] ret[%d]\n", __func__, parameter.type, process_name, ret);
 		break;
-	case TYPE_PROCESS_IDENTITY_ROLE:   //Ω¯≥ÃΩ«…´≈–∂œ£¨1Œ™≥…π¶  0Œ™ ß∞‹
+	case TYPE_PROCESS_IDENTITY_ROLE:   //ËøõÁ®ãËßíËâ≤Âà§Êñ≠Ôºå1‰∏∫ÊàêÂäü  0‰∏∫Â§±Ë¥•
 		p_process_name = p_buff;
 		ret = is_role_member(p_process_name);
 		//if(!ret)
 		//	ret = TSB_MEASURE_FAILE;
 
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], parameter.type[%d] copy_from_user user p_process_name[%s] ret[%d]\n", __func__, parameter.type, p_process_name, ret);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], parameter.type[%d] copy_from_user user p_process_name[%s] ret[%d]\n", __func__, parameter.type, p_process_name, ret);
 		break;
 	default:
 		ret = TSB_MEASURE_FAILE;
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], parameter.type[%d] error!\n", __func__, parameter.type);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], parameter.type[%d] hter!\n", __func__, parameter.type);
 		break;
 	}
 
@@ -555,18 +565,18 @@ long ioctl_process_identity_user_interface(unsigned long param)
 int task_cal_file_hash(char *fullpath, unsigned char *hash)
 {
 	int ret = 0;
-	struct file *fp;
+	struct file *fp = NULL;
 
 	fp = filp_open(fullpath, O_RDONLY, 0);
 	if (IS_ERR(fp) || !fp) {
-		DEBUG_MSG(HTTC_TSB_INFO, "filp_open [%s] error! error code[%ld]!\n", fullpath, PTR_ERR(fp));
+		DEBUG_MSG(HTTC_TSB_INFO,"filp_open [%s] hter! hter code[%ld]!\n", fullpath, PTR_ERR(fp));
 		ret = -EINVAL;
 		goto err_out;
 	}
 
 	ret = digest_cal(fp, hash, LEN_HASH);
 	if (ret < 0) {
-		DEBUG_MSG(HTTC_TSB_INFO, "digest check [%s] error!\n", fullpath);
+		DEBUG_MSG(HTTC_TSB_INFO,"digest check [%s] hter!\n", fullpath);
 		filp_close(fp, NULL);
 		goto err_out;
 	}
@@ -588,7 +598,7 @@ int task_cal_mem_file_hash(char *fullpath, struct task_struct *task, struct mm_s
 	struct page **pages = NULL;
 	//unsigned char digest[LEN_HASH] = {0};
 	sm3_context ctx;
-	struct file *file;
+	struct file *file = NULL;
 	unsigned char *buff = NULL;
 	int read_len = 0;
 	//int text_len = length;
@@ -596,7 +606,7 @@ int task_cal_mem_file_hash(char *fullpath, struct task_struct *task, struct mm_s
 
 	file = filp_open(fullpath, O_RDONLY, 0);
 	if (IS_ERR(file)) {
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], filp_open[%s] error!\n", __func__, fullpath);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], filp_open[%s] hter!\n", __func__, fullpath);
 		return -ENOMEM;
 	}
 
@@ -620,13 +630,14 @@ int task_cal_mem_file_hash(char *fullpath, struct task_struct *task, struct mm_s
 
 	pages = kzalloc(npages * sizeof(struct page *), GFP_KERNEL);
 	if (!pages) {
-		DEBUG_MSG(HTTC_TSB_INFO, "No memory, skip measure\n");
+		DEBUG_MSG(HTTC_TSB_INFO,"No memory, skip measure\n");
 		kfree(buff);
 		filp_close(file, NULL);
 		return -ENOMEM;
 	}
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 6, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	ret = get_user_pages(from, npages, 0, pages);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 6, 0)
 	ret = get_user_pages(from, npages, 0, pages, NULL);
 	// ret =get_user_pages_remote(task, mm, from, npages, FOLL_FORCE, pages, NULL, NULL);
 	//#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 6, 0)
@@ -635,8 +646,8 @@ int task_cal_mem_file_hash(char *fullpath, struct task_struct *task, struct mm_s
 	ret = get_user_pages(current, current->mm, from, npages, 0, 0, pages, NULL);
 #endif
 	if (ret != npages) {
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], Get User Page failed. Skip measure .address:[%p] ret:%d, npages:%d\n",
-			__func__, (void*)from, ret, npages);
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], Get User Page hter. Skip measure .address:[%p] ret:%d, npages:%d\n",
+			__func__, (void *)from, ret, npages);
 		npages = ret;
 		ret = -ENOMEM;
 		goto out;
@@ -644,13 +655,13 @@ int task_cal_mem_file_hash(char *fullpath, struct task_struct *task, struct mm_s
 
 	for (i = 0; i < npages; i++) {
 		if (!pages[i]) {
-			DEBUG_MSG(HTTC_TSB_INFO, "Get User Page failed. Skip measure \n");
+			DEBUG_MSG(HTTC_TSB_INFO,"Get User Page hter. Skip measure \n");
 			ret = -ENOMEM;
 			goto out;
 		}
 	}
 
-	//Ω¯≥Ã¥˙¬Î∂Œ ˝æ›
+	//ËøõÁ®ã‰ª£Á†ÅÊÆµÊï∞ÊçÆ
 	for (i = 0; i < npages; i++) {
 		plen = min_t(int, length, PAGE_SIZE - off);
 		maddr = kmap(pages[i]);
@@ -661,7 +672,7 @@ int task_cal_mem_file_hash(char *fullpath, struct task_struct *task, struct mm_s
 		length -= plen;
 	}
 
-	// £”‡ ˝æ›¥”Œƒº˛÷–∂¡»°
+	//Ââ©‰ΩôÊï∞ÊçÆ‰ªéÊñá‰ª∂‰∏≠ËØªÂèñ
 	while(1)
 	{
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
@@ -695,19 +706,18 @@ out:
 }
 //#endif
 
-//¥Ê‘⁄∑µªÿ0£¨≤ª¥Ê‘⁄∑µªÿ-1
+//Â≠òÂú®ËøîÂõû0Ôºå‰∏çÂ≠òÂú®ËøîÂõû-1
 int qurey_hash_from_process_identity_policy(unsigned char *exe_hash, unsigned char *lib_hash, char *process_identity_name, int len)
 {
 	struct list_head *pos = NULL;
 	struct policy_process_identity *p_policy_process_identity = NULL;
-	int i = 0;
+	int i = 0, hash_length = 0;
 
 	read_lock(&policy_process_identity_lock);
 	list_for_each(pos, &g_list_policy_process_identity)
 	{
-		int hash_length;
 		p_policy_process_identity = list_entry(pos, struct policy_process_identity, list);
-		 hash_length = p_policy_process_identity->item.hash_length;
+		hash_length = p_policy_process_identity->item.hash_length;
 
 		if (memcmp(p_policy_process_identity->item.hash, exe_hash, hash_length) != 0)
 			continue;
@@ -736,7 +746,23 @@ static inline int cal_task_hash_func(const struct task_struct *task)
 	return ((unsigned long)task) % IDS_HASH_TAB_SIZE;
 }
 
+struct ids_hash_cache* query_ids_cache(const struct task_struct *task)
+{
+	struct ids_hash_cache* p_ids_hash_cache = NULL;
 
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 9, 0)
+	struct hlist_node *node;
+	hlist_for_each_entry(p_ids_hash_cache, node, process_identity_hashtable + cal_task_hash_func(task), list)
+#else
+	hlist_for_each_entry(p_ids_hash_cache, process_identity_hashtable + cal_task_hash_func(task), list)
+#endif
+	{
+		if(p_ids_hash_cache->pid == task->pid)
+			return p_ids_hash_cache;
+	}
+	return NULL;
+}
 
 void remove_current_task_ids_cache(struct task_struct *tsk)
 {
@@ -759,7 +785,7 @@ void remove_current_task_ids_cache(struct task_struct *tsk)
 	{
 		if(p_ids_hash_cache->pid == task->pid)
 		{
-			//printk("---------------------remove_current_task_ids_cache, comm[%s]--------------------------\n", task->comm);
+			//KMSG("---------------------remove_current_task_ids_cache, comm[%s]--------------------------\n", task->comm);
 			hlist_del(&p_ids_hash_cache->list);
 			kfree(p_ids_hash_cache);
 		}
@@ -767,18 +793,86 @@ void remove_current_task_ids_cache(struct task_struct *tsk)
 	mutex_unlock(&ids_hashtable_mutex);
 }
 
+void clear_ids_cache(void)
+{
+	int i=0;
+	struct ids_hash_cache* p_ids_hash_cache = NULL;
+	struct hlist_node *node = NULL;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 9, 0)
+	struct hlist_node *next = NULL;
+#endif
 
+	mutex_lock(&ids_hashtable_mutex);
+	for (i = 0; i < IDS_HASH_TAB_SIZE; i++) 
+	{
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 9, 0)
+		hlist_for_each_entry_safe(p_ids_hash_cache, node, next, process_identity_hashtable + i, list) {
+#else
+		hlist_for_each_entry_safe(p_ids_hash_cache, node, process_identity_hashtable + i, list) {
+#endif
+			hlist_del(&p_ids_hash_cache->list);
+			kfree(p_ids_hash_cache);
+		}
 
+	}
+	mutex_unlock(&ids_hashtable_mutex);
+}
 
-//ªÿµ˜∫Ø ˝
+static int clear_timeout_ids_cache(void *data)
+{
+
+	while (!kthread_should_stop()) {
+
+		int i=0;
+		struct ids_hash_cache* p_ids_hash_cache = NULL;
+		struct hlist_node *node = NULL;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 9, 0)
+		struct hlist_node *next = NULL;
+#endif
+
+		mutex_lock(&ids_hashtable_mutex);
+		for (i = 0; i < IDS_HASH_TAB_SIZE; i++) 
+		{
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 9, 0)
+			hlist_for_each_entry_safe(p_ids_hash_cache, node, next, process_identity_hashtable + i, list) {
+#else
+			hlist_for_each_entry_safe(p_ids_hash_cache, node, process_identity_hashtable + i, list) {
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+				struct timespec64 ts;
+				ktime_get_real_ts64(&ts);
+#else
+				struct timeval ts;
+				do_gettimeofday(&ts);
+#endif
+				if(ts.tv_sec - p_ids_hash_cache->time > 10*60)
+				{
+					DEBUG_MSG(HTTC_TSB_INFO, "task[%s] ids cache time out, delete\n", p_ids_hash_cache->task->comm);
+					hlist_del(&p_ids_hash_cache->list);
+					kfree(p_ids_hash_cache);
+				}
+			}
+
+		}
+		mutex_unlock(&ids_hashtable_mutex);
+
+		schedule_timeout_interruptible(10*60*HZ);
+	}
+
+	return 0;
+}
+
+//ÂõûË∞ÉÂáΩÊï∞
 int get_process_identity(unsigned char *process_name,int *process_name_length)
 {
 	unsigned char hash[LEN_HASH] = {0};
 	unsigned char exe_hash[LEN_HASH] = {0};
+
 	char process_identity_name[256] = {0};
 	int ret = 0, i = 0, len = 0;
 	struct file *exec_file = NULL;
-	struct mm_struct *mm;
+	struct mm_struct *mm = NULL;
 	char *fullpath = NULL;
 	char *fullpath_prev = NULL;
 	int vma_idx=0, file_offset = 0;
@@ -786,7 +880,7 @@ int get_process_identity(unsigned char *process_name,int *process_name_length)
 
 	struct task_struct *tsk = current;
 	
-	
+
 
 	mm = get_task_mm(tsk);
 	if (!mm)
@@ -794,25 +888,42 @@ int get_process_identity(unsigned char *process_name,int *process_name_length)
 	exec_file = get_mm_exe_file(mm);
 	if (!exec_file) {
 		mmput(mm);
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_mm_exe_file error!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_mm_exe_file hter!\n", __func__);
 		return -1;
 	}
 
 	fullpath_prev = kzalloc(PATH_MAX,GFP_KERNEL);
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	mmap_read_lock(mm);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	down_read(&mm->mmap_lock);
 #else
 	down_read(&mm->mmap_sem);
 #endif
-	if (!mm->mmap) {
-		DEBUG_MSG(HTTC_TSB_INFO, "mm->mmap is null\n");
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	struct vm_area_struct* temp_vma = find_vma(mm, 0);
+	if (!temp_vma)
+#else
+	if (!mm->mmap)
+#endif
+	{
+		DEBUG_MSG(HTTC_TSB_INFO,"mm->mmap is null\n");
 		ret = -1;
 		goto out;
 	}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	VMA_ITERATOR(vmi, mm, 0);
+#else
 	vma = mm->mmap;
+#endif
 
-	for (; vma; vma = vma->vm_next) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	for_each_vma(vmi, vma)
+#else
+	for (; vma; vma = vma->vm_next)
+#endif
+	{
 
 		if (!vma->vm_file)
 			continue;
@@ -826,7 +937,7 @@ int get_process_identity(unsigned char *process_name,int *process_name_length)
 			goto out;
 		}
 		if ((i==0) && (strcmp(fullpath+strlen(fullpath)-3, ".so")==0)) {
-			DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], the first vm_area_struct fullpath[%s] is so\n", __func__, fullpath);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], the first vm_area_struct fullpath[%s] is so\n", __func__, fullpath);
 			vfs_put_fullpath(fullpath);
 			continue;
 		}
@@ -839,7 +950,7 @@ int get_process_identity(unsigned char *process_name,int *process_name_length)
 
 		if (vma_idx==1 && !(vma->vm_flags & VM_EXEC)) {
 			file_offset = vma->vm_end - vma->vm_start;
-			DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], fullpath[%s] have special section, len[%d]\n", __func__, fullpath, file_offset);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], fullpath[%s] have special section, len[%d]\n", __func__, fullpath, file_offset);
 		}
 
 		if ((vma->vm_flags & VM_EXEC) && !(vma->vm_flags & VM_WRITE)) {
@@ -874,7 +985,7 @@ int get_process_identity(unsigned char *process_name,int *process_name_length)
 //			}
 
 			len = vma->vm_end - vma->vm_start;
-			DEBUG_MSG(HTTC_TSB_DEBUG, "fullpath[%s] vm_start[%08lx] vm_end[%08lx], len[%d], vm_flags[%lx]\n", fullpath, vma->vm_start, vma->vm_end, len, vma->vm_flags);
+			DEBUG_MSG(HTTC_TSB_INFO, "fullpath[%s] vm_start[%08lx] vm_end[%08lx], len[%d], vm_flags[%lx]\n", fullpath, vma->vm_start, vma->vm_end, len, vma->vm_flags);
 
 			if (is_special_kernel_version())
 				ret = task_cal_file_hash(fullpath, hash);
@@ -882,19 +993,19 @@ int get_process_identity(unsigned char *process_name,int *process_name_length)
 				ret = task_cal_mem_file_hash(fullpath, tsk, mm, vma->vm_start, len, file_offset, hash);
 			if (ret)
 			{
-				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], fullpath[%s] text section calc hash error!\n", __func__, fullpath);
+				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], fullpath[%s] text section calc hash hter!\n", __func__, fullpath);
 				vfs_put_fullpath(fullpath);
 				ret = -1;
 				goto out;
 			}
-			//±£¥Ê÷˜≥Ã–Úhash
+			//‰øùÂ≠ò‰∏ªÁ®ãÂ∫èhash
 			if(i==1)
 				memcpy(exe_hash, hash, LEN_HASH);
 			print_hex(fullpath, hash, LEN_HASH);
 
 			if (i>1 && process_identity_feature.process_verify_lib_mode==PROCESS_VERIFY_MODE_REF_LIB)
 			{
-				DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], current process_identity hash use whitelist policy, process_verify_lib_mode[%d]\n", __func__, process_identity_feature.process_verify_lib_mode);
+				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], current process_identity hash use whitelist policy, process_verify_lib_mode[%d]\n", __func__, process_identity_feature.process_verify_lib_mode);
 				ret = query_process_identity_lib_hash(hash, LEN_HASH);
 				if (ret)
 				{
@@ -917,8 +1028,8 @@ int get_process_identity(unsigned char *process_name,int *process_name_length)
 				goto out;
 			}
 
-			//≤ª–Ë“™—È÷§∂ØÃ¨ø‚
-			if (process_identity_feature.process_verify_lib_mode == PROCESS_VERIFY_MODE_NO_LIB) 
+			//‰∏çÈúÄË¶ÅÈ™åËØÅÂä®ÊÄÅÂ∫ì
+			if (process_identity_feature.process_verify_lib_mode == PROCESS_VERIFY_MODE_NO_LIB)
 			{
 				vfs_put_fullpath(fullpath);
 				break;
@@ -930,9 +1041,11 @@ int get_process_identity(unsigned char *process_name,int *process_name_length)
 	*process_name_length = strlen(process_identity_name)+1;
 	memcpy(process_name, process_identity_name, *process_name_length);
 	ret = 0;
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], current process lib hash exist in process_identity_policy, process_identity_name[%s]\n", __func__, process_name);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], current process lib hash exist in process_identity_policy, process_identity_name[%s]\n", __func__, process_name);
 out:
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	mmap_read_unlock(mm);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	up_read(&mm->mmap_lock);
 #else
 	up_read(&mm->mmap_sem);
@@ -941,7 +1054,7 @@ out:
 	mmput(mm);
 	kfree(fullpath_prev);
 
-//	//Ω´…Ì∑›»œ÷§Ω·π˚ÃÌº”µΩª∫¥Ê÷–
+//	//Â∞ÜË∫´‰ªΩËÆ§ËØÅÁªìÊûúÊ∑ªÂä†Âà∞ÁºìÂ≠ò‰∏≠
 //	p_ids_hash_cache = kzalloc(sizeof(struct ids_hash_cache), GFP_KERNEL);
 //	memcpy(p_ids_hash_cache->hash, exe_hash, LEN_HASH);
 //	if(!ret)
@@ -972,7 +1085,7 @@ int is_role_member(const unsigned char *role_name)
 	struct list_head *pos = NULL;
 	struct policy_process_role *p_policy_process_role = NULL;
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], is_role_member role_name[%s]\n", __func__, role_name);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], is_role_member role_name[%s]\n", __func__, role_name);
 
 	ret = get_process_identity(process_name, &process_name_length);
 	if (ret)
@@ -992,7 +1105,7 @@ int is_role_member(const unsigned char *role_name)
 				if(strcmp(p_policy_process_role->item.members[i], process_name) == 0)
 				{
 					read_unlock(&policy_process_role_lock);
-					DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], current process process_identity_name[%s] exist in role_name[%s]\n", __func__, process_name, role_name);
+					DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], current process process_identity_name[%s] exist in role_name[%s]\n", __func__, process_name, role_name);
 					return 1;
 				}
 			}
@@ -1000,7 +1113,7 @@ int is_role_member(const unsigned char *role_name)
 	}
 	read_unlock(&policy_process_role_lock);
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], current process process_identity_name[%s] donot exist in role_name[%s]\n", __func__, process_name, role_name);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], current process process_identity_name[%s] donot exist in role_name[%s]\n", __func__, process_name, role_name);
 	return 0;
 }
 
@@ -1060,27 +1173,27 @@ void process_identity_feature_conf_notify_func(void)
 
 	ret = get_global_feature_conf(&global_policy, &tpcm_feature, &valid_license);
 	if (ret)
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_global_feature_conf error ret[%d]!\n",__func__, ret);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_global_feature_conf hter ret[%d]!\n",__func__, ret);
 	else
 		update_process_identity_conf(&global_policy, tpcm_feature, valid_license);
 }
 
 int process_identity_init(void)
 {
-	int ret;
+	int ret = -1;
 	struct global_control_policy global_policy = {0};
 	uint32_t tpcm_feature = 0;
 	int valid_license = 0;
 
 	ret = get_global_feature_conf(&global_policy, &tpcm_feature, &valid_license);
 	if (ret)
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_global_feature_conf error ret[%d]!\n",__func__, ret);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_global_feature_conf hter ret[%d]!\n",__func__, ret);
 	else
 		update_process_identity_conf(&global_policy, tpcm_feature, valid_license);
 
 	ret = register_feature_conf_notify(FEATURE_PROCESS_IDENTITY, process_identity_feature_conf_notify_func);
 	if (ret)
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], register_feature_conf_notify error ret[%d]!\n",__func__, ret);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], register_feature_conf_notify hter ret[%d]!\n",__func__, ret);
 
 	rwlock_init(&policy_process_identity_lock);
 	rwlock_init(&policy_process_role_lock);
@@ -1089,23 +1202,23 @@ int process_identity_init(void)
 	policy_tcs_get_process_roles();
 
 	if (httcsec_io_command_register(COMMAND_SET_PROCESS_IDS_POLICY, (httcsec_io_command_func)ioctl_process_ids_set_policy)) {
-		DEBUG_MSG(HTTC_TSB_INFO, "Command NR duplicated %d.\n", COMMAND_SET_PROCESS_IDS_POLICY);
+		DEBUG_MSG(HTTC_TSB_INFO,"Command NR duplicated %d.\n",COMMAND_SET_PROCESS_IDS_POLICY);
 		goto process_ids_set_out;
 	}
 	if (httcsec_io_command_register(COMMAND_RELOAD_PROCESS_IDS_POLICY, (httcsec_io_command_func)ioctl_process_ids_reload_policy)) {
-		DEBUG_MSG(HTTC_TSB_INFO, "Command NR duplicated %d.\n", COMMAND_RELOAD_PROCESS_IDS_POLICY);
+		DEBUG_MSG(HTTC_TSB_INFO,"Command NR duplicated %d.\n",COMMAND_RELOAD_PROCESS_IDS_POLICY);
 		goto process_ids_reload_out;
 	}
 	if (httcsec_io_command_register(COMMAND_SET_PROCESS_ROLES_POLICY, (httcsec_io_command_func)ioctl_process_roles_set_policy)) {
-		DEBUG_MSG(HTTC_TSB_INFO, "Command NR duplicated %d.\n", COMMAND_SET_PROCESS_ROLES_POLICY);
+		DEBUG_MSG(HTTC_TSB_INFO,"Command NR duplicated %d.\n",COMMAND_SET_PROCESS_ROLES_POLICY);
 		goto process_roles_set_out;
 	}
 	if (httcsec_io_command_register(COMMAND_RELOAD_PROCESS_ROLES_POLICY, (httcsec_io_command_func)ioctl_process_roles_reload_policy)) {
-		DEBUG_MSG(HTTC_TSB_INFO, "Command NR duplicated %d.\n", COMMAND_RELOAD_PROCESS_ROLES_POLICY);
+		DEBUG_MSG(HTTC_TSB_INFO,"Command NR duplicated %d.\n",COMMAND_RELOAD_PROCESS_ROLES_POLICY);
 		goto process_roles_reload_out;
 	}
 	if (httcsec_io_command_register(COMMAND_PROCESS_IDENTITY_USER_INTERFACE, (httcsec_io_command_func)ioctl_process_identity_user_interface)) {
-		DEBUG_MSG(HTTC_TSB_INFO, "Command NR duplicated %d.\n", COMMAND_PROCESS_IDENTITY_USER_INTERFACE);
+		DEBUG_MSG(HTTC_TSB_INFO,"Command NR duplicated %d.\n",COMMAND_PROCESS_IDENTITY_USER_INTERFACE);
 	}
 
 	//get_random_bytes(&ids_hash_random, sizeof(ids_hash_random));
@@ -1113,13 +1226,13 @@ int process_identity_init(void)
 	ret = register_process_identity_callback(&process_identity_function);
 	if (ret) 
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], register_process_identity_callback [%d] error!\n", __func__, ret);
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], register_process_identity_callback [%d] error!\n", __func__, ret);
 		goto register_process_identity_callback_out;
 	}
 
+	
 
-
-	DEBUG_MSG(HTTC_TSB_DEBUG, "process_identity_init success\n");
+	DEBUG_MSG(HTTC_TSB_DEBUG,"process_identity_init success\n");
 	ret = 0;
 	goto out;
 
@@ -1158,7 +1271,8 @@ void process_identity_exit(void)
 	unregister_feature_conf_notify(FEATURE_PROCESS_IDENTITY, process_identity_feature_conf_notify_func);
 	//clear_ids_cache();
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "process_identity_exit success\n");
+	DEBUG_MSG(HTTC_TSB_DEBUG,"process_identity_exit success\n");
+
 	return;
 }
 
@@ -1181,7 +1295,7 @@ struct policy_process_identity *qurey_name(const char *process_identity_name)
 	return NULL;
 }
 
-//¥Ê‘⁄∑µªÿ0£¨≤ª¥Ê‘⁄∑µªÿ-1
+//Â≠òÂú®ËøîÂõû0Ôºå‰∏çÂ≠òÂú®ËøîÂõû-1
 int qurey_hash(unsigned char *hash, struct policy_process_identity *p_policy_process_identity)
 {
 	int i = 0, hash_length = 0;
@@ -1206,7 +1320,7 @@ int tsb_verify_process(int pid,const char *name)
 	struct task_struct *task = NULL;
 	int ret = 0;
 	
-	//»Áπ˚pid=0»œ÷§µ±«∞Ω¯≥Ã
+	//Â¶ÇÊûúpid=0ËÆ§ËØÅÂΩìÂâçËøõÁ®ã
 	if (!pid)
 	{
 		task = current;
@@ -1239,7 +1353,7 @@ int tsb_verify_process_taskp(struct task_struct *task,const char *name)
 	char *fullpath_prev = NULL;
 	int vma_idx=0, file_offset = 0;
 	struct vm_area_struct *vma = NULL;
-	struct policy_process_identity *p_policy_process_identity;
+	struct policy_process_identity *p_policy_process_identity = NULL;
 
 	read_lock(&policy_process_identity_lock);
 	p_policy_process_identity = qurey_name(name);
@@ -1261,24 +1375,41 @@ int tsb_verify_process_taskp(struct task_struct *task,const char *name)
 	exec_file = get_mm_exe_file(mm);
 	if (!exec_file) {
 		mmput(mm);
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_mm_exe_file error!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_mm_exe_file hter!\n", __func__);
 		ret = TSB_ERROR_SYSTEM;
 		goto err_out;
 	}
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	mmap_read_lock(mm);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	down_read(&mm->mmap_lock);
 #else
 	down_read(&mm->mmap_sem);
 #endif
-	if (!mm->mmap) {
-		DEBUG_MSG(HTTC_TSB_INFO, "mm->mmap is null\n");
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	struct vm_area_struct* temp_vma = find_vma(mm, 0);
+	if (!temp_vma)
+#else
+	if (!mm->mmap)
+#endif
+	{
+		DEBUG_MSG(HTTC_TSB_INFO,"mm->mmap is null\n");
 		ret = -1;
 		goto out;
 	}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	VMA_ITERATOR(vmi, mm, 0);
+#else
 	vma = mm->mmap;
+#endif
 
-	for (; vma; vma = vma->vm_next) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	for_each_vma(vmi, vma)
+#else
+	for (; vma; vma = vma->vm_next)
+#endif
+	{
 
 		if (!vma->vm_file)
 			continue;
@@ -1300,18 +1431,18 @@ int tsb_verify_process_taskp(struct task_struct *task,const char *name)
 
 		if (vma_idx==1 && !(vma->vm_flags & VM_EXEC)) {
 			file_offset = vma->vm_end - vma->vm_start;
-			DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], fullpath[%s] have special section, len[%d]\n", __func__, fullpath, file_offset);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], fullpath[%s] have special section, len[%d]\n", __func__, fullpath, file_offset);
 		}
 
 		if ((vma->vm_flags & VM_EXEC) && !(vma->vm_flags & VM_WRITE)) {
 
 			int len = vma->vm_end - vma->vm_start;
-			DEBUG_MSG(HTTC_TSB_DEBUG, "fullpath[%s] vm_start[%08lx] vm_end[%08lx], len[%d], vm_flags[%lx]\n", fullpath, vma->vm_start, vma->vm_end, len, vma->vm_flags);
+			DEBUG_MSG(HTTC_TSB_INFO, "fullpath[%s] vm_start[%08lx] vm_end[%08lx], len[%d], vm_flags[%lx]\n", fullpath, vma->vm_start, vma->vm_end, len, vma->vm_flags);
 
 			ret = task_cal_mem_file_hash(fullpath, task, mm, vma->vm_start, len, file_offset, hash);
 			if (ret)
 			{
-				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], fullpath[%s] text section calc hash error!\n", __func__, fullpath);
+				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], fullpath[%s] text section calc hash hter!\n", __func__, fullpath);
 				vfs_put_fullpath(fullpath);
 				ret = TSB_ERROR_CALC_HASH;
 				goto out;
@@ -1339,7 +1470,7 @@ int tsb_verify_process_taskp(struct task_struct *task,const char *name)
 				goto out;
 			}
 
-			//≤ª–Ë“™—È÷§∂ØÃ¨ø‚
+			//‰∏çÈúÄË¶ÅÈ™åËØÅÂä®ÊÄÅÂ∫ì
 			if (process_identity_feature.process_verify_lib_mode == PROCESS_VERIFY_MODE_NO_LIB)
 				break;
 		}
@@ -1347,9 +1478,11 @@ int tsb_verify_process_taskp(struct task_struct *task,const char *name)
 	}
 
 	ret = 0;
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], process[%s] lib hash exist in process_identity_policy\n", __func__, name);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], process[%s] lib hash exist in process_identity_policy\n", __func__, name);
 out:
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	mmap_read_unlock(mm);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	up_read(&mm->mmap_lock);
 #else
 	up_read(&mm->mmap_sem);

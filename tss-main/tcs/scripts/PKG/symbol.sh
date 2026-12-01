@@ -12,6 +12,9 @@ if [ -f $SYSMAP ];then
 	POINT=`grep -w kallsyms_lookup_name $SYSMAP | awk '{print $1}'`
 	kallsyms_lookup_name=$HEX$POINT
 	POINT=`grep -w do_invalidatepage $SYSMAP | awk '{print $1}'`	
+	if [ -z "$POINT" ]; then
+		POINT=0000
+	fi
 	do_invalidatepage=$HEX$POINT
 else
     echo $SYSMAP is not exsit!

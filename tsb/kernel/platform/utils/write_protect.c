@@ -6,9 +6,10 @@
 //#include <asm/pgtable-prot.h>
 #include "write_protect.h"
 #include "debug.h"
+
 //#ifdef HTTC_WRITE_PROTECT_SWITCH
 static unsigned long init_mm_address = 0xFFFFFFFFFFFFFFFF;
-module_param(init_mm_address, ulong, 0644);
+module_param(init_mm_address, ulong, 0400);
 MODULE_PARM_DESC(init_mm_address, "ulong init_mm_address address");
 //#endif
 
@@ -65,6 +66,11 @@ int set_memory_page_wp(unsigned long addr, int writeable)
 	p4d_t *p4dp;
 	#endif
 
+	if (init_mm_ptr == NULL) 
+	{
+		DEBUG_MSG(HTTC_TSB_INFO, "Invalid init_mm_ptr Value!\n");
+		return -1;
+	}
 	//struct mm_struct *pinit_mm = current->mm;
 	struct mm_struct *pinit_mm = init_mm_ptr;
 	//printk("set_memory_page_wp 0x%lx,writeable=%d\n",addr,writeable);
@@ -85,7 +91,7 @@ int set_memory_page_wp(unsigned long addr, int writeable)
 		DEBUG_MSG(HTTC_TSB_INFO,"Invalid pud 0x%lx = 0x%llx\n", (unsigned long )pud,pud_val(*pud));
 		goto out;
 	}
-	//printk(KERN_NOTICE "Valid pud 0x%lx = 0x%llx\n", (unsigned long )pud,pud_val(*pud));
+	//DEBUG_MSG(HTTC_TSB_INFO,KERN_NOTICE "Valid pud 0x%lx = 0x%llx\n", (unsigned long )pud,pud_val(*pud));
 
 
 	pmd = pmd_offset(pud, addr);
@@ -103,7 +109,11 @@ int set_memory_page_wp(unsigned long addr, int writeable)
 	}
 	else{
 		//printk(KERN_NOTICE "Normal Valid pmd 0x%lx = 0x%llx\n", (unsigned long )pmd,pmd_val(*pmd));
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+		ptep = pte_offset_kernel(pmd, addr);
+#else
 		ptep = pte_offset_map(pmd, addr);
+#endif
 		pte = *ptep;
 		if (pte_none(pte)){
 			DEBUG_MSG(HTTC_TSB_INFO,"None pte 0x%lx = 0x%llx\n", (unsigned long )ptep,pte_val(pte));
@@ -117,7 +127,7 @@ int set_memory_page_wp(unsigned long addr, int writeable)
 		original_writeable = pte_write(pte);
 		if (original_writeable)
 		{
-			DEBUG_MSG(HTTC_TSB_INFO,"writeable=%d, original_writeable=%d, donot need set PTE_WRITE, return 0\n",  writeable, original_writeable);
+			DEBUG_MSG(HTTC_TSB_DEBUG,"writeable=%d, original_writeable=%d, donot need set PTE_WRITE, return 0\n",  writeable, original_writeable);
 			return 0;
 		}
 		DEBUG_MSG(HTTC_TSB_DEBUG,"11 PTE before set_pte_bit(PTE_WRITE) 0x%lx write=%d\n",  (unsigned long) pte_val(pte),pte_write(pte));
@@ -164,7 +174,7 @@ int lookup_init_mm()
 //#ifdef HTTC_WRITE_PROTECT_SWITCH
 	if ((init_mm_address == 0xFFFFFFFFFFFFFFFF || init_mm_address == 0)) 
 	{
-		DEBUG_MSG(HTTC_TSB_INFO,"Enter[%s] Insmod Argument Error!\n",__func__);
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter[%s] Insmod Argument hter!\n",__func__);
 		return -EINVAL;
 	}
 
@@ -187,7 +197,10 @@ int set_memory_page_wp(unsigned long addr, int writeable)
 	return 0;
 }
 
-
+int set_syscall_memory_page_wp(unsigned long addr, int writeable)
+{
+	return 0;
+}
 #endif
 
 #else

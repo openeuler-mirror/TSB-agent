@@ -20,7 +20,9 @@ struct tpcm_auth{
 #pragma pack(pop)
 
 #define httc_align_size(len,align) ((len)%(align) == 0 ? (len) : (len) + (align) - (len)%(align))
+#ifndef MIN
 #define MIN(x,y) ((x)<(y)?(x):(y))
+#endif
 
 #ifdef __BIG_ENDIAN_BITFIELD
 #define htonll(val) (val)

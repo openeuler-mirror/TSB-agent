@@ -111,7 +111,12 @@ static void tcs_util_policy_management_load (struct tcs_policy_management *mgmt)
 
 static void tcs_util_policy_management_clear (struct tcs_policy_management *mgmt)
 {
+	struct first_two{	
+		struct mutex mutex;
+		struct global_control_policy *global_ctrl_policy;
+	}tmp;
 	if (mgmt){
+		memcpy(&tmp,mgmt,sizeof(struct first_two));
 		if (mgmt->admin_auth_policy_list)	httc_vfree (mgmt->admin_auth_policy_list);
 		if (mgmt->process_ids)	httc_vfree (mgmt->process_ids);
 		if (mgmt->process_roles)	httc_vfree (mgmt->process_roles);
@@ -119,8 +124,8 @@ static void tcs_util_policy_management_clear (struct tcs_policy_management *mgmt
 		if (mgmt->dmeasure_process_policy_list)	httc_vfree (mgmt->dmeasure_process_policy_list);
 		if (mgmt->ptrace_protect_policy)	httc_vfree (mgmt->ptrace_protect_policy);
 		if (mgmt->tnc_policy)	httc_vfree (mgmt->tnc_policy);
-		memset (&mgmt->admin_auth_policy_num, 0,
-			sizeof (struct tcs_policy_management) - ((void*)&mgmt->admin_auth_policy_num - (void*)mgmt));
+		memset (mgmt, 0,sizeof (struct tcs_policy_management));
+		memcpy(mgmt,&tmp,sizeof(struct first_two));
 	}
 }
 

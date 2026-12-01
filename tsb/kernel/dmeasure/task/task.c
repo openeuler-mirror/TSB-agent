@@ -8,6 +8,12 @@
 #else
 #include <linux/sched.h>
 #endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+#include <linux/mmap_lock.h>
+#include <linux/tracepoint.h>
+#endif
+
 #include <linux/slab.h>
 #include <linux/crc32.h>
 #include <linux/highmem.h>
@@ -39,7 +45,7 @@
 #endif
 
 static unsigned long tasklistlock = INVALID_DATA_FULL_FF;
-module_param(tasklistlock, ulong, 0644);
+module_param(tasklistlock, ulong, 0400);
 MODULE_PARM_DESC(tasklistlock, "ulong task list lock address");
 
 static rwlock_t *ptasklist_lock;
@@ -92,12 +98,12 @@ static int kernel_args_addr_init(void)
 {
 	if (tasklistlock == INVALID_DATA_FULL_FF || tasklistlock == 0)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Insmod [TASK] Argument Error!\n");
+		DEBUG_MSG(HTTC_TSB_INFO,"Insmod [TASK] Argument hter!\n");
 		return -EINVAL;
 	}
 	else
 	{
-		DEBUG_MSG(HTTC_TSB_DEBUG, "tasklistlock:[%0lx]!\n", tasklistlock);
+		DEBUG_MSG(HTTC_TSB_INFO,"tasklistlock:[%0lx]!\n", tasklistlock);
 	}
 
 	ptasklist_lock = (rwlock_t *) tasklistlock;
@@ -109,13 +115,13 @@ static int send_audit_log(struct dmeasure_point *point, const char *name,
 			  int result, unsigned char *hash, int pid)
 {
 	int ret = 0;
-	struct sec_domain *sec_d;
+	struct sec_domain *sec_d = NULL;
 	unsigned int user = 0;
 
 	sec_d = kzalloc(sizeof (struct sec_domain), GFP_KERNEL);
 	if (!sec_d)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc error!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], kzalloc hter!\n", __func__);
 		ret = -ENOMEM;
 		goto out;
 	}
@@ -157,9 +163,10 @@ out:
 
 int calc_hash_from_file(struct file *file, char *digest, int len)
 {
-	int ret;
+	int ret = 0;
 	loff_t i_size, offset = 0;
-	char *rbuf;
+	char *rbuf = NULL;
+	int rbuf_len = 0;
 	sm3_context ctx;
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0)
@@ -173,16 +180,16 @@ int calc_hash_from_file(struct file *file, char *digest, int len)
 	rbuf = kzalloc(PAGE_SIZE, GFP_KERNEL);
 	if (!rbuf)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc error!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kzalloc hter!\n", __func__);
 		return -ENOMEM;
 	}
 
 	while (offset < i_size)
 	{
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
-		int rbuf_len = kernel_read(file, rbuf, PAGE_SIZE, &offset);
+		rbuf_len = kernel_read(file, rbuf, PAGE_SIZE, &offset);
 #else
-	 	int rbuf_len = kernel_read(file, offset, rbuf, PAGE_SIZE);
+		rbuf_len = kernel_read(file, offset, rbuf, PAGE_SIZE);
 #endif
 		if (rbuf_len < 0)
 		{
@@ -200,7 +207,7 @@ int calc_hash_from_file(struct file *file, char *digest, int len)
 
 	if (offset == i_size)
 	{
-		 sm3_finish(&ctx, digest);
+		ret = sm3_finish(&ctx, digest);
 		ret = 0;
 	}
 
@@ -214,34 +221,26 @@ int calc_hash_from_file(struct file *file, char *digest, int len)
 	}
 	else
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "ENTER:[%s],  dmeasure task calc hash error!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "ENTER:[%s],  dmeasure task calc hash hter!\n", __func__);
 	}
 
 	return ret;
 }
 
 /* original sys call table */
-static asmlinkage long (*origin_sys_mmap)(unsigned long addr,
-					  unsigned long len,
-					  unsigned long prot,
-					  unsigned long flags,
-					  unsigned long fd, unsigned long offset) = 0;
-static asmlinkage long (*origin_sys_mprotect)(unsigned long start, size_t len,
-					      unsigned long prot) = 0;
+static asmlinkage long (*origin_sys_munmap)(unsigned long addr, size_t len);
 
-
-
-int task_cal_mem_sm3(struct task_struct *task, struct mm_struct *mm,
-		     unsigned long from, int length, unsigned char *sm3_hash)
+int task_cal_mem_crc32(struct task_struct *task, struct mm_struct *mm,
+		       unsigned long from, int length, u32 * result)
 {
 	int ret = 0;
 	int i = 0;
 	int plen = 0;
 	int npages = 0;
+	u32 crc = 0;
 	unsigned int off = 0;
 	unsigned char *maddr = NULL;
-	struct page **pages;
-	sm3_context ctx;
+	struct page **pages = NULL;
 
 	off = from & ~PAGE_MASK;
 	npages = ((unsigned long) off + length + PAGE_SIZE - 1) >> PAGE_SHIFT;
@@ -249,10 +248,12 @@ int task_cal_mem_sm3(struct task_struct *task, struct mm_struct *mm,
 	pages = kzalloc(npages * sizeof (struct page *), GFP_KERNEL);
 	if (!pages)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "No memory, skip measure\n");
+		DEBUG_MSG(HTTC_TSB_INFO,"No memory, skip measure\n");
 		return -ENOMEM;
 	}
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	ret = get_user_pages_remote(mm, from, npages, FOLL_FORCE, pages, NULL);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	ret = get_user_pages_remote(mm, from, npages, FOLL_FORCE, pages, NULL, NULL);
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0)
 	ret = get_user_pages_remote(task, mm, from, npages, FOLL_FORCE, pages, NULL, NULL);
@@ -263,8 +264,9 @@ int task_cal_mem_sm3(struct task_struct *task, struct mm_struct *mm,
 #endif
 	if (ret != npages)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], Get User Page failed. Skip measure .address:[%p] ret:%d, npages:%d\n",
-			__func__, (void*)from, ret, npages);
+		printk
+		    ("Get User Page hter. Skip measure .address:[%p] ret:%d, npages:%d\n",
+		     (void *) from, ret, npages);
 		npages = ret;
 		ret = -ENOMEM;
 		goto out;
@@ -274,7 +276,82 @@ int task_cal_mem_sm3(struct task_struct *task, struct mm_struct *mm,
 	{
 		if (!pages[i])
 		{
-			DEBUG_MSG(HTTC_TSB_INFO, "Get User Page failed. Skip measure \n");
+			DEBUG_MSG(HTTC_TSB_INFO,"Get User Page failed. Skip measure \n");
+			ret = -ENOMEM;
+			goto out;
+		}
+	}
+
+	for (i = 0; i < npages; i++)
+	{
+		plen = min_t(int, length, PAGE_SIZE - off);
+		maddr = kmap(pages[i]);
+		crc = crc32(crc, maddr + off, plen);
+		kunmap(pages[i]);
+		off = 0;
+		length -= plen;
+	}
+
+	*result = crc;
+	ret = 0;
+
+out:
+	for (i = 0; i < npages; i++)
+	{
+		if (pages[i])
+			put_page(pages[i]);
+	}
+	kfree(pages);
+	return ret;
+}
+
+int task_cal_mem_sm3(struct task_struct *task, struct mm_struct *mm,
+		     unsigned long from, int length, unsigned char *sm3_hash)
+{
+	int ret = 0;
+	int i = 0;
+	int plen = 0;
+	int npages = 0;
+	unsigned int off = 0;
+	unsigned char *maddr = NULL;
+	struct page **pages = NULL;
+	sm3_context ctx;
+
+	off = from & ~PAGE_MASK;
+	npages = ((unsigned long) off + length + PAGE_SIZE - 1) >> PAGE_SHIFT;
+
+	pages = kzalloc(npages * sizeof (struct page *), GFP_KERNEL);
+	if (!pages)
+	{
+		DEBUG_MSG(HTTC_TSB_INFO,"No memory, skip measure\n");
+		return -ENOMEM;
+	}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	ret = get_user_pages_remote(mm, from, npages, FOLL_FORCE, pages, NULL);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+	ret = get_user_pages_remote(mm, from, npages, FOLL_FORCE, pages, NULL, NULL);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0)
+	ret = get_user_pages_remote(task, mm, from, npages, FOLL_FORCE, pages, NULL, NULL);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 6, 0)
+	ret = get_user_pages_remote(task, mm, from, npages, FOLL_FORCE, pages, NULL);
+#else
+	ret = get_user_pages(task, mm, from, npages, 0, 0, pages, NULL);
+#endif
+	if (ret != npages)
+	{
+		printk
+		    ("Enter:[%s], Get User Page hter. Skip measure .address:[%p] ret:%d, npages:%d\n",
+		     __func__, (void *) from, ret, npages);
+		npages = ret;
+		ret = -ENOMEM;
+		goto out;
+	}
+
+	for (i = 0; i < npages; i++)
+	{
+		if (!pages[i])
+		{
+			DEBUG_MSG(HTTC_TSB_INFO,"Get User Page hter. Skip measure \n");
 			ret = -ENOMEM;
 			goto out;
 		}
@@ -303,6 +380,31 @@ out:
 			put_page(pages[i]);
 	}
 	kfree(pages);
+	return ret;
+}
+
+int task_cal_proc_mem_crc32(struct task_struct *task, unsigned long from, int length, u32 * result)
+{
+	int ret = 0;
+	struct mm_struct *mm = get_task_mm(task);
+
+	if (!mm)
+	{
+		return -EINVAL;
+	}
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+	down_read(&mm->mmap_lock);
+#else
+	down_read(&mm->mmap_sem);
+#endif
+	ret = task_cal_mem_crc32(task, mm, from, length, result);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+	up_read(&mm->mmap_lock);
+#else
+	up_read(&mm->mmap_sem);
+#endif
+	mmput(mm);
 	return ret;
 }
 
@@ -335,7 +437,7 @@ int task_cal_proc_mem_sm3(struct task_struct *task, unsigned long from,
 
 static struct mmap_reference *init_task_mmap(unsigned long addr, unsigned long len, struct file* vm_file, int type)
 {
-	struct mmap_reference *mmap;
+	struct mmap_reference *mmap = NULL;
 	int size = sizeof (struct mmap_reference);
 
 	mmap = (struct mmap_reference *) kzalloc(size, GFP_KERNEL);
@@ -353,7 +455,7 @@ static struct mmap_reference *init_task_mmap(unsigned long addr, unsigned long l
 static struct dtask_info *init_dtask_info(struct task_struct *task,
 					  const char *path, struct process_policy *p_process_policy)
 {
-	struct dtask_info *tski;
+	struct dtask_info *tski = NULL;
 	bool issuc;
 	unsigned int period;
 
@@ -382,10 +484,10 @@ static struct dtask_info *init_dtask_info(struct task_struct *task,
 	issuc = schedule_delayed_work(&tski->dwork, msecs_to_jiffies(period));
 	if (!issuc)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "[%s]added delay work failed\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "[%s]added delay work hter\n", __func__);
 	}
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], path:[%s]!\n", __func__, path);
+	DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], path:[%s]!\n", __func__, path);
 	return tski;
 }
 
@@ -414,7 +516,7 @@ struct dtask_info *check_dtask_info(struct task_struct *task)
 	return NULL;
 }
 
-#if defined(CONFIG_CSKY) //±¼Í¼2700ÏîÄ¿ÌØÊâ´¦Àí£¬ÐèÒª×îºóÒ»´Î½øÈë__NR_mprotectÏµÍ³µ÷ÓÃÊ±²É¼¯»ù×¼Öµ
+#if defined(CONFIG_CSKY) //å¥”å›¾2700é¡¹ç›®ç‰¹æ®Šå¤„ç†ï¼Œéœ€è¦æœ€åŽä¸€æ¬¡è¿›å…¥__NR_mprotectç³»ç»Ÿè°ƒç”¨æ—¶é‡‡é›†åŸºå‡†å€¼
 static int collect_exsited_mmap(struct dtask_info *tski, struct mm_struct *mm)
 {
 	int ret = 0;
@@ -441,7 +543,7 @@ static int collect_exsited_mmap(struct dtask_info *tski, struct mm_struct *mm)
 			//if (flag == 1)
 			//	continue;
 			//fullpath = vfs_get_fullpath(vma->vm_file, TYPE_FILE);
-			//printk("Enter:[%s], fullpath:[%s] OK!\n", __func__, fullpath);
+			//DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], fullpath:[%s] OK!\n", __func__, fullpath);
 
 			mmap = init_task_mmap(vma->vm_start, vma->vm_end - vma->vm_start, vma->vm_file, 0);
 			if (!mmap)
@@ -470,7 +572,8 @@ static int collect_exsited_mmap(struct dtask_info *tski, struct mm_struct *mm)
 static int collect_exsited_mmap(struct dtask_info *tski, struct mm_struct *mm)
 {
 	int ret = 0;
-	struct vm_area_struct *vma;
+	int flag = 0;
+	struct vm_area_struct *vma = NULL;
 	struct mmap_reference *item = NULL;
 	struct mmap_reference *mmap = NULL;
 	struct elfhdr elf_ex;
@@ -479,12 +582,21 @@ static int collect_exsited_mmap(struct dtask_info *tski, struct mm_struct *mm)
 	loff_t offset = 0;
 #endif
 	//char *fullpath = NULL;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
 
+	VMA_ITERATOR(vmi, mm, 0);
+
+	mmap_read_lock(mm);
+
+	for_each_vma(vmi, vma)
+
+#else
 	for (vma = mm->mmap; vma; vma = vma->vm_next)
+#endif
 	{
+		flag = 0;
 		if (vma->vm_file && vma->vm_flags & VM_EXEC)
 		{
-			int flag = 0;
 			list_for_each_entry(item, &tski->maps, list)
 			{
 				if (item->vm_file == vma->vm_file)
@@ -505,19 +617,23 @@ static int collect_exsited_mmap(struct dtask_info *tski, struct mm_struct *mm)
 			retval = kernel_read(vma->vm_file, 0, (char *)&elf_ex, sizeof(elf_ex));
 #endif
 			if (retval != sizeof(elf_ex)) {
-				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], vma_name[%s] read error!\n", __func__, vma->vm_file->f_path.dentry->d_iname);
+				DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], vma_name[%s] read hter!\n", __func__, vma->vm_file->f_path.dentry->d_iname);
 				continue;
 			}
-			//printk("Enter:[%s], vma_name[%s] elf_ex.e_type[%d] ET_EXEC[%d] ET_DYN[%d]\n", __func__, vma->vm_file->f_path.dentry->d_iname, elf_ex.e_type, ET_EXEC, ET_DYN);
+			//DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], vma_name[%s] elf_ex.e_type[%d] ET_EXEC[%d] ET_DYN[%d]\n", __func__, vma->vm_file->f_path.dentry->d_iname, elf_ex.e_type, ET_EXEC, ET_DYN);
 			if ((elf_ex.e_type!=ET_EXEC) && (elf_ex.e_type!=ET_DYN)) {
-				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], vma_name[%s] elf_ex.e_type[%d] is invalid skip! ET_EXEC[%d] ET_DYN[%d] \n", __func__, vma->vm_file->f_path.dentry->d_iname, elf_ex.e_type, ET_EXEC, ET_DYN);
+				DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], vma_name[%s] elf_ex.e_type[%d] is invalid skip! ET_EXEC[%d] ET_DYN[%d] \n", __func__, vma->vm_file->f_path.dentry->d_iname, elf_ex.e_type, ET_EXEC, ET_DYN);
 				continue;
 			}
 
 			mmap = init_task_mmap(vma->vm_start, vma->vm_end - vma->vm_start, vma->vm_file, elf_ex.e_type);
 			if (!mmap)
+			{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+				mmap_read_unlock(mm);
+#endif
 				return -ENOMEM;
-
+			}
 			mmap->vm_file = vma->vm_file;
 			if (task_cal_mem_sm3
 				(tski->task, mm, vma->vm_start,
@@ -527,20 +643,52 @@ static int collect_exsited_mmap(struct dtask_info *tski, struct mm_struct *mm)
 			{
 				list_add_tail(&mmap->list, &tski->maps);
 				tski->map_count++;
-				DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], add vm_file[%s] addr[%p] length[%lu] elf_ex.e_type[%d] ET_EXEC[%d] ET_DYN[%d] ok\n",
-					__func__, /*tski->task->comm*/vma->vm_file->f_path.dentry->d_iname, (void*)vma->vm_start,
+
+				DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], add vm_file[%s] addr[%p] length[%lu] elf_ex.e_type[%d] ET_EXEC[%d] ET_DYN[%d] ok\n",
+					__func__, /*tski->task->comm*/vma->vm_file->f_path.dentry->d_iname, (void *) vma->vm_start,
 					vma->vm_end - vma->vm_start, elf_ex.e_type, ET_EXEC, ET_DYN);
 			}
 		}
 	}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	mmap_read_unlock(mm);
+#endif
+
 	return ret;
 }
 #endif
+
+static int del_mem_map(struct task_struct *task, unsigned long addr,
+		       unsigned long len, const char *path)
+{
+	int ret = 0;
+	struct dtask_info *tski = NULL;
+	struct mmap_reference *mmap, *next = NULL;
+
+	tski = check_dtask_info(task);
+	if (!tski)
+		return -EEXIST;
+
+	list_for_each_entry_safe(mmap, next, &tski->maps, list)
+	{
+		if (mmap->addr == addr)
+		{
+			DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], del task:[%s] mmap addr:[%p], len:[%lu], mmap->len:[%lu]\n",
+			     __func__, path, (void *) addr, len, mmap->len);
+			list_del(&mmap->list);
+			kfree(mmap);
+			tski->map_count--;
+		}
+	}
+
+	return ret;
+}
+
 static int add_tmp_mem_map(struct task_struct *task, unsigned long addr,
 			   unsigned long len, const char *path)
 {
 	int ret = 0;
-	struct dtask_info *tski;
+	struct dtask_info *tski = NULL;
 	//struct mmap_reference *mmap = NULL;
 	struct file *exec_file = NULL;
 	struct mm_struct *mm = NULL;
@@ -556,14 +704,14 @@ static int add_tmp_mem_map(struct task_struct *task, unsigned long addr,
 		mm = get_task_mm(task);
 		if (!mm)
 		{
-			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_task_mm error!\n", __func__);
+			DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], get_task_mm hter!\n", __func__);
 			ret = -ENOMEM;
 			goto out;
 		}
 		exec_file = get_mm_exe_file(mm);
 		if (!exec_file)
 		{
-			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_mm_exe_file error!\n", __func__);
+			DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], get_mm_exe_file hter!\n", __func__);
 			mmput(mm);
 			ret = -ENOMEM;
 			goto out;
@@ -578,8 +726,8 @@ static int add_tmp_mem_map(struct task_struct *task, unsigned long addr,
 			//mmput(mm);
 			if (ret)
 			{
-				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], calc_hash_from_file path[%s] error!\n",
-					__func__, path);
+				DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], calc_hash_from_file path[%s] hter!\n",
+				       __func__, path);
 				ret = -ENOMEM;
 				goto out;
 			}
@@ -592,7 +740,7 @@ static int add_tmp_mem_map(struct task_struct *task, unsigned long addr,
 		//mmput(mm);
 		if (ret)
 		{
-			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], calc_hash_from_file path[%s] error!\n", __func__, path);
+			DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], calc_hash_from_file path[%s] error!\n", __func__, path);
 			ret = -ENOMEM;
 			goto out;
 		}
@@ -601,22 +749,22 @@ static int add_tmp_mem_map(struct task_struct *task, unsigned long addr,
 		p_process_policy = query_policy_dmeasure_process((char *) path, task->comm, file_hash, LEN_HASH);
 		if (!p_process_policy)
 		{
-			//task²»ÔÚ²ßÂÔÀï£¬ÐèÒªÅÐ¶ÏÆä¸¸½ø³ÌÊÇ·ñÔÚÒÑ²É¼¯ÐÅÏ¢µÄ½ø³ÌÖÐ£¬Èç¹ûÔÚ²¢ÇÒ¸Ã¸¸½ø³ÌÐèÒª¶ÈÁ¿×Ó½ø³Ì£¬ÄÇÃ´ÐèÒª²É¼¯taskÐÅÏ¢²¢ÇÒ½«ÐÅÏ¢Ìí¼Óµ½½ø³Ì¼ì²âÁÐ±íÖÐ
+			//taskä¸åœ¨ç­–ç•¥é‡Œï¼Œéœ€è¦åˆ¤æ–­å…¶çˆ¶è¿›ç¨‹æ˜¯å¦åœ¨å·²é‡‡é›†ä¿¡æ¯çš„è¿›ç¨‹ä¸­ï¼Œå¦‚æžœåœ¨å¹¶ä¸”è¯¥çˆ¶è¿›ç¨‹éœ€è¦åº¦é‡å­è¿›ç¨‹ï¼Œé‚£ä¹ˆéœ€è¦é‡‡é›†taskä¿¡æ¯å¹¶ä¸”å°†ä¿¡æ¯æ·»åŠ åˆ°è¿›ç¨‹æ£€æµ‹åˆ—è¡¨ä¸­
 			if ((!task_info) || (task_info->p_process_policy->sub_process_mode != PROCESS_DMEASURE_MODE_MEASURE))
 			{
 				ret = -ENOMEM;
 				goto out;
 			}
-			//¸¸½ø³ÌÐèÒª¶ÈÁ¿×Ó½ø³Ì£¬²É¼¯×Ó½ø³ÌtaskÐÅÏ¢
+			//çˆ¶è¿›ç¨‹éœ€è¦åº¦é‡å­è¿›ç¨‹ï¼Œé‡‡é›†å­è¿›ç¨‹taskä¿¡æ¯
 			p_process_policy = task_info->p_process_policy;
-			DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], task[%s] parent process need measure child process\n", __func__, path);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], task[%s] parent process need measure child process\n", __func__, path);
 		}
 		else
 		{
-			//fork×Ó½ø³Ìºó£¬execl¶¯×÷ÔÚÁíÍâÒ»¸öº¯ÊýÆô¶¯Ê±£¬×Ó½ø³ÌÈ«Â·¾¶Óë¸¸½ø³ÌÈ«Â·¾¶ÏàÍ¬£¬ÐèÌø¹ý
+			//forkå­è¿›ç¨‹åŽï¼ŒexeclåŠ¨ä½œåœ¨å¦å¤–ä¸€ä¸ªå‡½æ•°å¯åŠ¨æ—¶ï¼Œå­è¿›ç¨‹å…¨è·¯å¾„ä¸Žçˆ¶è¿›ç¨‹å…¨è·¯å¾„ç›¸åŒï¼Œéœ€è·³è¿‡
 			if(task_info && strcmp(path, task_info->path)==0)
 			{
-				DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], parent process path[%s] == child process path[%s], skip\n", __func__, task_info->path, path);
+				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], parent process path[%s] == child process path[%s], skip\n", __func__, task_info->path, path);
 				ret = -ENOMEM;
 				goto out;
 			}
@@ -631,8 +779,8 @@ static int add_tmp_mem_map(struct task_struct *task, unsigned long addr,
 		hlist_add_head(&tski->list, task_hashtable + cal_task_hash_func(task));
 		task_info_count++;
 
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], process_check_hash_table add process path[%s] success\n",
-			__func__, path);
+		DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], process_check_hash_table add process path[%s] success\n",
+		       __func__, path);
 	}
 
 	//if (addr && len) {
@@ -657,13 +805,12 @@ out:
 static void convert_tmp_mem_map(struct task_struct *task, unsigned long addr)
 {
 	//int ret = 0;
-	struct dtask_info *tski;
+	struct dtask_info *tski = NULL;
 	//struct mmap_reference *tpos, *n;
 
 	tski = check_dtask_info(task);
 	if (!tski)
 		goto out;
-
 	collect_exsited_mmap(tski, tski->task->mm);
 
 out:
@@ -699,13 +846,188 @@ out:
 //              list_add(&tpos->list, &tski->maps);
 //              tski->map_count++;
 //              tski->temp_map_count--;
-//              //printk("Add task mmap path:[%s], task:[%p], pid:[%d], address:[%p], end:[%p], count:[%d]\n", 
+//              //KMSG("Add task mmap path:[%s], task:[%p], pid:[%d], address:[%p], end:[%p], count:[%d]\n", 
 //              //              tski->path, tski->task, tski->pid, (void *)tpos->addr, (void *)tpos->addr + tpos->len, tski->map_count);
 //      }
 //
 //out:
 //      return;
 }
+
+/* static */ asmlinkage long new_sys_munmap(unsigned long addr, size_t len)
+{
+	long ret = 0;
+	char *path = NULL;
+
+	atomic_inc(&dmeasure_hook_use);
+	ret = origin_sys_munmap(addr, len);
+	if (ret < 0)
+	{
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], origin_sys_mmap return hter!\n", __func__);
+		goto out;
+	}
+
+	path = vfs_get_fullpath(current, TYPE_TASK);
+	if (!path)
+	{
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], get fullpath is NULL!\n", __func__);
+		goto out;
+	}
+
+	mutex_lock(&dmeasure_task_mutex);
+	ret = del_mem_map(current->group_leader, addr, len, path);
+	//if (ret == 0) {
+	//      DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], del task:[%s] tmp_mem_map success!\n", __func__, path);
+	//} else {
+	//      DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], del task:[%s] tmp_mem_map failed!\n", __func__, path);
+	//}
+	mutex_unlock(&dmeasure_task_mutex);
+
+	//printk("Enter:[%s], task:[%s], unmap addr:[%p], len:[%lu]\n", __func__, path, (void *)addr, len);
+	vfs_put_fullpath(path);
+out:
+	atomic_dec(&dmeasure_hook_use);
+	return ret;
+}
+
+
+
+
+#ifdef CONFIG_ARCH_HAS_SYSCALL_WRAPPER
+static asmlinkage long (*origin_sys_mprotect)(const struct pt_regs* regs) = NULL;
+static asmlinkage long (*origin_sys_mmap)(const struct pt_regs* regs) = NULL;
+static asmlinkage long new_sys_mmap(const struct pt_regs* regs) 
+{
+	void __user* addr;
+	unsigned long len, prot, flags, fd, off;
+
+	long ret = 0;
+	int result = 0;
+	char* path = NULL;
+
+#if defined(__x86_64__)
+	addr = (void __user*)regs->di;
+	len = regs->si;
+	prot = regs->dx;
+	flags = regs->r10;
+	fd = regs->r8;
+	off = regs->r9;
+#elif defined(__mips__)
+	addr = (void __user*)regs->regs[4]; // a0
+	len = regs->regs[5];                 // a1
+	prot = regs->regs[6];                // a2
+	flags = regs->regs[7];               // a3
+	fd = regs->regs[8];                  // a4 (å †æ ˆä¼ é€’)
+	off = regs->regs[9];                 // a5 (å †æ ˆä¼ é€’)
+#else  //arm64
+	addr = (void __user*)regs->regs[0];
+	len = regs->regs[1];
+	prot = regs->regs[2];
+	flags = regs->regs[3];
+	fd = regs->regs[4];
+	off = regs->regs[5];
+#endif
+
+	atomic_inc(&dmeasure_hook_use);
+	ret = origin_sys_mmap(regs);
+	if (ret < 0)
+	{
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], origin_sys_mmap return err!\n", __func__);
+		goto out;
+	}
+
+	if (policy_is_empty() == 0) {
+		goto out;
+	}
+
+	if ( /*prot & PROT_EXEC && */ fd >= 0)
+	{
+		path = vfs_get_fullpath(current, TYPE_TASK);
+		if (!path)
+		{
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get fullpath is NULL!\n", __func__);
+			goto out;
+		}
+
+		mutex_lock(&dmeasure_task_mutex);
+		result = add_tmp_mem_map(current->group_leader, ret, len, path);
+		if (result == 0)
+		{
+			//printk("Enter:[%s], add task:[%s] tmp_mem_map success!\n", __func__, path);
+		}
+		else
+		{
+			//printk("Enter:[%s], add task:[%s] tmp_mem_map failed!\n", __func__, path);
+		}
+		mutex_unlock(&dmeasure_task_mutex);
+
+		vfs_put_fullpath(path);
+	}
+
+out:
+	atomic_dec(&dmeasure_hook_use);
+	remove_current_task_ids_cache(NULL);
+	return ret;
+
+}
+
+static asmlinkage long new_sys_mprotect(const struct pt_regs* regs)
+{
+	unsigned long ret = 0;
+	unsigned long start;
+	size_t len;
+	unsigned long prot;
+
+#if defined(__x86_64__)
+	start = regs->di;
+	len = regs->si;
+	prot = regs->dx;
+#elif defined(__mips__)
+	start = regs->regs[4]; // a0
+	len = regs->regs[5];                 // a1
+	prot = regs->regs[6];                // a2
+#else
+	// ARM64 
+	start = regs->regs[0];
+	len = regs->regs[1];
+	prot = regs->regs[2];
+#endif
+
+
+	atomic_inc(&dmeasure_hook_use);
+	ret = origin_sys_mprotect(regs);
+	if (ret < 0)
+	{
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], origin_sys_mprotect return err!\n", __func__);
+		goto out;
+	}
+
+	if (policy_is_empty() == 0) {
+		goto out;
+	}
+
+	mutex_lock(&dmeasure_task_mutex);
+	convert_tmp_mem_map(current->group_leader, start);
+	mutex_unlock(&dmeasure_task_mutex);
+
+out:
+	atomic_dec(&dmeasure_hook_use);
+	remove_current_task_ids_cache(NULL);
+	return ret;
+}
+
+
+
+#else
+
+static asmlinkage long (*origin_sys_mmap)(unsigned long addr,
+	unsigned long len,
+	unsigned long prot,
+	unsigned long flags,
+	unsigned long fd, unsigned long offset) = 0;
+
+static asmlinkage long (*origin_sys_mprotect)(unsigned long start, size_t len,
+	unsigned long prot) = 0;
 
 
 
@@ -721,7 +1043,7 @@ static asmlinkage long new_sys_mmap(unsigned long addr, unsigned long len,
 	ret = origin_sys_mmap(addr, len, prot, flags, fd, offset);
 	if (ret < 0)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], origin_sys_mmap return err!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], origin_sys_mmap return err!\n", __func__);
 		goto out;
 	}
 
@@ -729,12 +1051,12 @@ static asmlinkage long new_sys_mmap(unsigned long addr, unsigned long len,
 		goto out;	
 	}
 
-	if ((int)fd >= 0)
+	if ( /*prot & PROT_EXEC && */ fd >= 0)
 	{
 		path = vfs_get_fullpath(current, TYPE_TASK);
 		if (!path)
 		{
-			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get fullpath is NULL!\n", __func__);
+			DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], get fullpath is NULL!\n", __func__);
 			goto out;
 		}
 
@@ -765,9 +1087,9 @@ static asmlinkage long new_sys_mprotect(unsigned long start, size_t len, unsigne
 
 	atomic_inc(&dmeasure_hook_use);
 	ret = origin_sys_mprotect(start, len, prot);
-	if (ret != 0)
+	if (ret < 0)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], origin_sys_mprotect return err!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], origin_sys_mprotect return err!\n", __func__);
 		goto out;
 	}
 
@@ -784,6 +1106,8 @@ out:
 	remove_current_task_ids_cache(NULL);
 	return ret;
 }
+
+#endif
 
 int delete_task_all_mmap(struct dtask_info *tski)
 {
@@ -819,7 +1143,7 @@ static void remove_task_info(struct dtask_info *tski)
 	{
 		if (atomic_read(&tski->p_process_policy->obj_count) == 0)
 		{
-			DEBUG_MSG(HTTC_TSB_DEBUG,
+			DEBUG_MSG(HTTC_TSB_INFO,
 				  "Enter:[%s], dmeasure_process policy [%s] isnot using, delete success\n",
 				  __func__, tski->p_process_policy->object_id);
 			kfree(tski->p_process_policy);
@@ -866,32 +1190,6 @@ static void remove_task_info_of_task(struct task_struct *task)
 		remove_task_info(task_info);
 }
 
-static int task_exit_handler(struct notifier_block *nb, unsigned long val, void *data)
-{
-	int ret = 0;
-	//char *path = NULL;
-	struct task_struct *tsk = NULL;
-
-	if (data != NULL)
-	{
-		tsk = (struct task_struct *) data;
-		//test
-		//path = vfs_get_fullpath(tsk, TYPE_TASK);
-		//if (path)
-		//      printk("Enter:[%s], fullpath:[%s]!\n", __func__, path);
-		//vfs_put_fullpath(path);
-		//end
-		mutex_lock(&dmeasure_task_mutex);
-		if (thread_group_leader(tsk))
-			remove_task_info_of_task(tsk);
-		mutex_unlock(&dmeasure_task_mutex);
-
-		if (thread_group_leader(tsk))
-			remove_current_task_ids_cache(tsk);
-	}
-
-	return ret;
-}
 
 static inline struct task_struct *pid_to_task(pid_t pid)
 {
@@ -904,10 +1202,10 @@ static void task_dmeasure_check(struct work_struct *work_arg)
 	unsigned char hash[LEN_HASH] = { 0 };
 	struct mmap_reference *mmap = NULL;
 	struct task_struct *task = NULL;
-	struct dtask_info *dski_info;
+	struct dtask_info *dski_info = NULL;
 	struct dmeasure_point *point = NULL;
-	struct delayed_work *delay_work;
-	struct dmeasure_feature_conf *dmeasure_feature;
+	struct delayed_work *delay_work = NULL;
+	struct dmeasure_feature_conf *dmeasure_feature = NULL;
 	bool issuc;
 	unsigned int period;
 
@@ -955,10 +1253,10 @@ static void task_dmeasure_check(struct work_struct *work_arg)
 
 	list_for_each_entry(mmap, &dski_info->maps, list)
 	{
-		//Èç¹û²»ÐèÒª¶ÈÁ¿¿â
+		//å¦‚æžœä¸éœ€è¦åº¦é‡åº“
 		if ((dski_info->p_process_policy->share_lib_mode==PROCESS_DMEASURE_MODE_NON_MEASURE) && 
 			(strcmp(mmap->vm_file->f_path.dentry->d_iname+strlen(mmap->vm_file->f_path.dentry->d_iname)-3, ".so")==0)) {
-			DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], share_lib_mode[%d], so file[%s] skip!\n", __func__, dski_info->p_process_policy->share_lib_mode, mmap->vm_file->f_path.dentry->d_iname);
+			DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], share_lib_mode[%d], so file[%s] skip!\n", __func__, dski_info->p_process_policy->share_lib_mode, mmap->vm_file->f_path.dentry->d_iname);
 			continue;
 		}
 
@@ -966,10 +1264,9 @@ static void task_dmeasure_check(struct work_struct *work_arg)
 			break;
 
 		if (memcmp(mmap->sm3_value, hash, LEN_HASH) != 0) {
-
-			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], DMeasure TaskMem(path:[%s], pid:[%d], addr:[%p], length:[%d]) failed\n",
-				__func__, dski_info->path, dski_info->pid, (void*)mmap->addr,
-				(int)mmap->len);
+			DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], DMeasure TaskMem(path:[%s], pid:[%d], addr:[%p], length:[%d]) failed\n",
+			     __func__, dski_info->path, dski_info->pid, (void *) mmap->addr,
+			     (int) mmap->len);
 			//print_hex("err_task_bak", mmap->sm3_value, LEN_HASH);
 			//print_hex("err_task_now", hash, LEN_HASH);
 
@@ -987,7 +1284,7 @@ static void task_dmeasure_check(struct work_struct *work_arg)
 	//dski_info->interval_count = dski_info->p_process_policy->be_measure_interval;
 
 	if(ret == 0) {
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], Dmeasure task:[%s] pid:[%d] ret:[%d] interval[%d] OK!\n", __func__,
+		DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], Dmeasure task:[%s] pid:[%d] ret:[%d] interval[%d] OK!\n", __func__,
 			dski_info->path, dski_info->pid, ret, dski_info->p_process_policy->be_measure_interval);
 		memset(hash, 0, LEN_HASH);
 		send_audit_log(point, dski_info->path, RESULT_SUCCESS, hash, dski_info->pid);
@@ -1002,7 +1299,7 @@ out:
 	issuc = schedule_delayed_work(&dski_info->dwork, msecs_to_jiffies(period));
 	if (!issuc)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "[%s]added delay work failed\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "[%s]added delay work hter\n", __func__);
 	}
 
 	return;
@@ -1022,17 +1319,24 @@ static int add_exist_task_info(struct task_struct *task, struct mm_struct *mm,
 	loff_t offset = 0;
 #endif
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	VMA_ITERATOR(vmi, mm, 0);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	down_read(&mm->mmap_lock);
 #else
 	down_read(&mm->mmap_sem);
 #endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	mmap_read_lock(mm);
+#else
 	if (!mm->mmap)
 	{
 		ret = -EINVAL;
 		goto out_upsem;
 	}
 	vma = mm->mmap;
+#endif
 
 	tski = init_dtask_info(task, path, p_process_policy);
 	if (!tski)
@@ -1040,8 +1344,11 @@ static int add_exist_task_info(struct task_struct *task, struct mm_struct *mm,
 		ret = -ENOMEM;
 		goto out_upsem;
 	}
-
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	for_each_vma(vmi, vma)
+#else
 	for (; vma; vma = vma->vm_next)
+#endif
 	{
 		len = vma->vm_end - vma->vm_start;
 		if (vma->vm_file && (vma->vm_flags & VM_EXEC) && !(vma->vm_flags & VM_WRITE))
@@ -1054,19 +1361,19 @@ static int add_exist_task_info(struct task_struct *task, struct mm_struct *mm,
 			retval = kernel_read(vma->vm_file, 0, (char *)&elf_ex, sizeof(elf_ex));
 #endif
 			if (retval != sizeof(elf_ex)) {
-				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], vma_name[%s] read error!\n", __func__, vma->vm_file->f_path.dentry->d_iname);
+				DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], vma_name[%s] read hter!\n", __func__, vma->vm_file->f_path.dentry->d_iname);
 				continue;
 			}
 			//printk("Enter:[%s], vma_name[%s] elf_ex.e_type[%d] ET_EXEC[%d] ET_DYN[%d]\n", __func__, vma->vm_file->f_path.dentry->d_iname, elf_ex.e_type, ET_EXEC, ET_DYN);
 			if ((elf_ex.e_type!=ET_EXEC) && (elf_ex.e_type!=ET_DYN)) {
-				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], vma_name[%s] elf_ex.e_type[%d] is invalid skip! ET_EXEC[%d] ET_DYN[%d] \n", __func__, vma->vm_file->f_path.dentry->d_iname, elf_ex.e_type, ET_EXEC, ET_DYN);
+				DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], vma_name[%s] elf_ex.e_type[%d] is invalid skip! ET_EXEC[%d] ET_DYN[%d] \n", __func__, vma->vm_file->f_path.dentry->d_iname, elf_ex.e_type, ET_EXEC, ET_DYN);
 				continue;
 			}
 
 			mmap = init_task_mmap(vma->vm_start, len, vma->vm_file, elf_ex.e_type);
 			if (!mmap)
 			{
-				DEBUG_MSG(HTTC_TSB_INFO, "kmalloc init_task_mmap error!\n");
+				DEBUG_MSG(HTTC_TSB_INFO,"kmalloc init_task_mmap hter!\n");
 				ret = -ENOMEM;
 				goto out_error;
 			}
@@ -1085,7 +1392,7 @@ static int add_exist_task_info(struct task_struct *task, struct mm_struct *mm,
 
 	hlist_add_head(&tski->list, task_hashtable + cal_task_hash_func(task));
 	task_info_count++;
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], task:[%s]\n", __func__, path);
+	DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], task:[%s]\n", __func__, path);
 	ret = 0;
 	goto out_upsem;
 
@@ -1094,7 +1401,9 @@ out_error:
 	cancel_delayed_work(&tski->dwork);
 	kfree(tski);
 out_upsem:
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	mmap_read_unlock(mm);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	up_read(&mm->mmap_lock);
 #else
 	up_read(&mm->mmap_sem);
@@ -1106,7 +1415,7 @@ static int collect_child_task_info(struct task_struct *task,
 				   struct process_policy *p_process_policy)
 {
 	int ret = 0;
-	char *p, *pathname;
+	char *p, *pathname = NULL;
 	struct file *exec_file = NULL;
 	struct mm_struct *mm = NULL;
 	//struct list_head *pos = NULL;
@@ -1119,7 +1428,7 @@ static int collect_child_task_info(struct task_struct *task,
 	}
 
 	//list_for_each(pos, &task->children) {
-	//      tsk = list_entry(pos, struct task_struct, sibling);  //²»ÄÜÓÃchildren£¬ÓÃsibling
+	//      tsk = list_entry(pos, struct task_struct, sibling);  //ä¸èƒ½ç”¨childrenï¼Œç”¨sibling
 	list_for_each_entry(tsk, &task->children, sibling)
 	{
 
@@ -1143,7 +1452,7 @@ static int collect_child_task_info(struct task_struct *task,
 				continue;
 			}
 			add_exist_task_info(tsk, mm, p, p_process_policy);
-			DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], add child process[%s] success\n",
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], add child process[%s] success\n",
 				  __func__, p);
 		}
 		fput(exec_file);
@@ -1158,7 +1467,7 @@ out:
 /*static */ int collect_existed_task_info(void)
 {
 	int ret = 0;
-	char *p, *pathname;
+	char *p, *pathname = NULL;
 	struct file *exec_file = NULL;
 	struct task_struct *tsk = NULL;
 	struct mm_struct *mm = NULL;
@@ -1252,9 +1561,243 @@ out:
 	return ret;
 }
 
+
+#if LINUX_VERSION_CODE >=  KERNEL_VERSION(6, 6, 0)
+static int register_tracepoint_flag = 0;
+
+static struct tracepoint* tp_sched_process_exit = NULL;
+
+static struct workqueue_struct* dmeasure_wq = NULL;
+
+struct dmeasure_exit_work
+{
+	struct work_struct work;
+	struct task_struct* task;
+};
+
+
+struct find_tracepoint_cb_data {
+
+	const char* tp_name;
+
+	struct tracepoint* tpoint;
+
+};
+
+
+
+static void find_tracepoint_cb(struct tracepoint* tp, void* priv)
+
+{
+
+	struct find_tracepoint_cb_data* data = priv;
+
+
+	if (!data->tpoint && !strcmp(data->tp_name, tp->name))
+
+	{
+
+		data->tpoint = tp;
+
+	}
+
+}
+
+
+static struct tracepoint* find_tracepoint(const char* tp_name)
+
+{
+
+	struct find_tracepoint_cb_data data = {
+
+		.tp_name = tp_name,
+
+		.tpoint = NULL,
+
+	};
+
+
+	for_each_kernel_tracepoint(find_tracepoint_cb, &data);
+
+
+	return data.tpoint;
+
+}
+
+static void dmeasure_exit_work_fn(struct work_struct* work)
+{
+
+	struct dmeasure_exit_work* ew = container_of(work, struct dmeasure_exit_work, work);
+
+	struct task_struct* task = ew->task;
+
+	mutex_lock(&dmeasure_task_mutex);
+
+	if (thread_group_leader(task))
+	{
+		remove_task_info_of_task(task);
+	}
+
+	mutex_unlock(&dmeasure_task_mutex);
+
+
+	if (thread_group_leader(task))
+	{
+		remove_current_task_ids_cache(task);
+	}
+
+	put_task_struct(task);
+
+	kfree(ew);
+
+}
+
+
+
+static void probe_sched_process_exit(void* data, struct task_struct* task)
+
+{
+
+	struct dmeasure_exit_work* ew = NULL;
+
+	if (!task)
+	{
+		return;
+	}
+
+	if (!thread_group_leader(task))
+	{
+		return;
+	}
+
+	ew = kmalloc(sizeof(*ew), GFP_ATOMIC);
+
+	if (!ew)
+	{
+		return;
+	}
+
+	get_task_struct(task);
+	ew->task = task;
+
+	INIT_WORK(&ew->work, dmeasure_exit_work_fn);
+
+	if (!queue_work(dmeasure_wq, &ew->work))
+	{
+		put_task_struct(task);
+		kfree(ew);
+	}
+
+
+}
+
+
+static int  register_tracepoint_init(void)
+
+{
+
+
+	tp_sched_process_exit = find_tracepoint("sched_process_exit");
+
+	if (!tp_sched_process_exit)
+
+	{
+
+		DEBUG_MSG(HTTC_TSB_INFO, "find  sched_process_exit tracepoint error!\n");
+
+		return -1;
+
+	}
+
+	dmeasure_wq = alloc_workqueue("dmeasure_wq", WQ_UNBOUND | WQ_HIGHPRI, 0);
+	if (!dmeasure_wq)
+	{
+		DEBUG_MSG(HTTC_TSB_INFO, "create workqueue hter\n");
+		return -ENOMEM;
+	}
+
+
+
+	if (tracepoint_probe_register(tp_sched_process_exit, probe_sched_process_exit, NULL))
+
+	{
+		destroy_workqueue(dmeasure_wq);
+
+		DEBUG_MSG(HTTC_TSB_INFO, "register tracepoint  error!\n");
+
+		return -1;
+
+	}
+
+
+	register_tracepoint_flag = 1;
+
+	return 0;
+
+}
+
+
+
+static void  unregister_tracepoint_exit(void)
+
+{
+
+	if (register_tracepoint_flag)
+	{
+
+		if (tp_sched_process_exit)
+		{
+			tracepoint_probe_unregister(tp_sched_process_exit, probe_sched_process_exit, NULL);
+		}
+
+		if (dmeasure_wq)
+		{
+			flush_workqueue(dmeasure_wq);
+			destroy_workqueue(dmeasure_wq);
+			dmeasure_wq = NULL;
+		}
+
+		register_tracepoint_flag = 0;
+
+	}
+
+
+
+}
+
+
+#else
+static int task_exit_handler(struct notifier_block* nb, unsigned long val, void* data)
+{
+	int ret = 0;
+	//char *path = NULL;
+	struct task_struct* tsk = NULL;
+
+	if (data != NULL)
+	{
+		tsk = (struct task_struct*)data;
+		//test
+		//path = vfs_get_fullpath(tsk, TYPE_TASK);
+		//if (path)
+		//      printk("Enter:[%s], fullpath:[%s]!\n", __func__, path);
+		//vfs_put_fullpath(path);
+		//end
+		mutex_lock(&dmeasure_task_mutex);
+		if (thread_group_leader(tsk))
+			remove_task_info_of_task(tsk);
+		mutex_unlock(&dmeasure_task_mutex);
+
+		if (thread_group_leader(tsk))
+			remove_current_task_ids_cache(tsk);
+	}
+
+	return ret;
+}
 static struct notifier_block exit_notifier = {
 	.notifier_call = task_exit_handler,
 };
+
+#endif
 
 int task_init(void)
 {
@@ -1267,13 +1810,19 @@ int task_init(void)
 	ret = file_hash_cache_init();
 	if (ret < 0)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "file hash cache init error!\n");
+		DEBUG_MSG(HTTC_TSB_INFO,"file hash cache init hter!\n");
 		goto out;
 	}
 
 	collect_existed_task_info();
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+
+	ret = register_tracepoint_init();
+#else
 	ret = profile_event_register(PROFILE_TASK_EXIT, &exit_notifier);
+#endif
+
 	if (ret) {
 		ret = -EINVAL;
 		goto event_out;
@@ -1315,7 +1864,11 @@ mprotect_out:
 #endif
 	
 mmap_out:
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	unregister_tracepoint_exit();
+#else
 	profile_event_unregister(PROFILE_TASK_EXIT, &exit_notifier);
+#endif
 event_out:
 	remove_all_task_info();
 out:
@@ -1324,7 +1877,12 @@ out:
 
 void task_exit(void)
 {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	unregister_tracepoint_exit();
+#else
 	profile_event_unregister(PROFILE_TASK_EXIT, &exit_notifier);
+#endif
+
 
 #if defined(CONFIG_MIPS)
 	if (origin_sys_mmap)
@@ -1340,7 +1898,7 @@ void task_exit(void)
 
 	remove_all_task_info();
 	file_hash_cache_exit();
-	DEBUG_MSG(HTTC_TSB_DEBUG, "######################### dmeasure task exit!\n");
+	DEBUG_MSG(HTTC_TSB_DEBUG,"######################### dmeasure task exit!\n");
 	return;
 }
 
@@ -1374,7 +1932,7 @@ EXPORT_SYMBOL(tsb_measure_process);
 
 int tsb_measure_process_taskp(struct task_struct *task)
 {
-	struct dtask_info *dski_info;
+	struct dtask_info *dski_info = NULL;
 	int ret = 0;
 	unsigned char hash[LEN_HASH] = { 0 };
 	struct mmap_reference *mmap = NULL;
@@ -1398,21 +1956,22 @@ int tsb_measure_process_taskp(struct task_struct *task)
 
 		if (memcmp(mmap->sm3_value, hash, LEN_HASH) != 0)
 		{
+			DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], measure TaskMem(path:[%s], pid:[%d], addr:[%p], length:[%d]) hter\n",
+			     __func__, dski_info->path, dski_info->pid, (void *) mmap->addr,
+			     (int) mmap->len);
 
-			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], measure TaskMem(path:[%s], pid:[%d], addr:[%p], length:[%d]) failed\n",
-				__func__, dski_info->path, dski_info->pid, (void*)mmap->addr,
-				(int)mmap->len);
 			ret = TSB_MEASURE_FAILE;
 			goto out;
 		}
 
-		//Èç¹û²»ÐèÒª¶ÈÁ¿¿â£¬½ö¶ÈÁ¿µÚÒ»¸ö½Úµã¼´¿É
+		//å¦‚æžœä¸éœ€è¦åº¦é‡åº“ï¼Œä»…åº¦é‡ç¬¬ä¸€ä¸ªèŠ‚ç‚¹å³å¯
 		if (dski_info->p_process_policy->share_lib_mode ==
 		    PROCESS_DMEASURE_MODE_NON_MEASURE)
 			break;
 	}
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], measure task:[%s] OK!\n", __func__, dski_info->path);
+	DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], measure task:[%s] OK!\n", __func__, dski_info->path);
+
 out:
 	mutex_unlock(&dmeasure_task_mutex);
 	return ret;

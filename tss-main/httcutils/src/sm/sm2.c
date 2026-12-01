@@ -295,9 +295,6 @@ static int sm2_verify_impl(ecc_point *pubkey, const uint8_t *hash, const uint8_t
 	}
 
 	vli_mod_add(t, rr, ss, ecc_curve.n);
-	if (t == NULL)
-		return -1;
-
 	ecc_point_mult2(&result, &ecc_curve.g, pub, ss, t);
 	ecc_b2e(t, hash);
 	vli_mod_add(result.x, result.x, t, ecc_curve.n);

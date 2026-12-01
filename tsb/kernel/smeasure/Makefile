@@ -29,7 +29,7 @@ httcsmeasure-objs :=  smeasure.o \
 			../encryption/sm3/sm3.o \
 
 KBUILD_EXTRA_SYMBOLS = $(M)/../platform/Module.symvers
-KBUILD_EXTRA_SYMBOLS += $(M)/../httc_file_capture/file_capture/Module.symvers
+#KBUILD_EXTRA_SYMBOLS += $(M)/../httc_file_capture/file_capture/Module.symvers
 #CONFIG_MODULE_SIG = n
 
 

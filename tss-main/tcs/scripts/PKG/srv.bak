@@ -38,7 +38,7 @@ elif [ $1 == "stop" ]; then
 	rmmod tddl
 	while true
         do
-                refcount=`lsmod | egrep "^httctdd" | awk '{print $3}'`
+                refcount=`lsmod | grep -E "^httctdd" | awk '{print $3}'`
                 if [ -z "$refcount" ]; then
                         break
                 fi
