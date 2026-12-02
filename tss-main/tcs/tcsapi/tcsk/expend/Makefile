@@ -20,12 +20,12 @@ EXTRA_CFLAGS += -I$(obj)/.. -I$(obj)/../smk -I$(obj)/../../../../tpcmdriver/ -I$
 EXTRA_CFLAGS += -Werror
 KBUILD_EXTRA_SYMBOLS=$(M)/../Module.symvers
 KBUILD_EXTRA_SYMBOLS+=$(M)/../../../common/kernel/memtest/Module.symvers
-ifeq ($(shell uname -r | awk -F. '{print $$1}'),5)
-#        ifeq ($(shell uname -r | awk -F. '{print $$2}'),15)
-                KBUILD_EXTRA_SYMBOLS+=$(M)/../../../tddl/Module.symvers
-                KBUILD_EXTRA_SYMBOLS+=$(M)/../../../tdd/Module.symvers
-#         endif
-endif
+
+
+KBUILD_EXTRA_SYMBOLS+=$(M)/../../../tddl/Module.symvers
+KBUILD_EXTRA_SYMBOLS+=$(M)/../../../tdd/Module.symvers
+
+
 
 KERNELDIR ?= /lib/modules/$(shell uname -r)/build
 

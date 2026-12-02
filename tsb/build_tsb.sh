@@ -90,19 +90,13 @@ make clean;make
 chmod a+x *.sh
 cp *.sh httcfac.ko ../../$dir_name
 
-#cd ../udisk
-#make clean;make
-#chmod a+x *.sh
-#cp *.sh httcudisk.ko ../../$dir_name
 
-#cd ../firewall
-#make clean;make
-#chmod a+x *.sh
-#cp *.sh httcnet.ko ../../$dir_name
 
-#cd ../earlywhitelist
-#make clean;make
-#cp httcearly.ko ../../$dir_name
+cd ../firewall
+make clean;make
+chmod a+x *.sh
+cp *.sh httcnet.ko ../../$dir_name
+
 
 cd ../../user
 make clean;make

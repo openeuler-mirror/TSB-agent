@@ -39,7 +39,7 @@ EXTRA_CFLAGS += -DDEBUG
 
 #TPCM
 KBUILD_EXTRA_SYMBOLS =$(M)/tcsModule.symvers
-KBUILD_EXTRA_SYMBOLS += $(M)/../httc_file_capture/file_capture/Module.symvers
+#KBUILD_EXTRA_SYMBOLS += $(M)/../httc_file_capture/file_capture/Module.symvers
 export KBUILD_EXTRA_SYMBOLS
 
 default:

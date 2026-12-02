@@ -350,7 +350,11 @@ int tcs_tddl_init(void)
 		return ret; 
 	}
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+	tcs_tddl_cdev_class = class_create ("httctcs");
+#else
 	tcs_tddl_cdev_class = class_create (THIS_MODULE, "httctcs");
+#endif
 	if(IS_ERR (tcs_tddl_cdev_class)){  
 		ret = PTR_ERR(tcs_tddl_cdev_class); 
 		httc_util_pr_error ("class_create hter (%d)!\n", ret); 

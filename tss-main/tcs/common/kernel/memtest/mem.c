@@ -4,6 +4,9 @@
 #include <linux/slab.h>
 #include <linux/kernel.h>
 #include <linux/vmalloc.h>
+#include <linux/module.h>
+
+MODULE_LICENSE("GPL");
 
 static atomic64_t kmalloc_cnt = ATOMIC64_INIT(0);
 static atomic64_t vmalloc_cnt = ATOMIC64_INIT(0);

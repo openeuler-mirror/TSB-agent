@@ -114,7 +114,9 @@ static unsigned long cal_module_code_segment_size(struct module *mod)
 	int code_segment_size = 0;
 	int i = 0;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,6,0)
+	code_segment_size = mod->mem[MOD_TEXT].size;
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
 	code_segment_size = mod->core_layout.text_size;
 #else
 	code_segment_size = mod->core_text_size;
@@ -169,7 +171,10 @@ static unsigned long cal_module_code_segment_size(struct module *mod)
 	} 
 	else if (!data_size && !text_size && link_once_size) 
 	{
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,6,0)
+		code_segment_size =
+			link_once_size - (unsigned long)(mod->mem[MOD_TEXT].base);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
 		code_segment_size =
 			link_once_size - (unsigned long)(mod->core_layout.base);
 #else
@@ -327,7 +332,9 @@ int module_list_check(void *data)
 			
 			code_segment_size = mod_info->len_base;
 			sm3_init(&ctx);
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,6,0)
+			sm3_update(&ctx, mod->mem[MOD_TEXT].base, code_segment_size);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
 			//code_crc32 = crc32(~0, mod->core_layout.base, code_segment_size);
 			sm3_update(&ctx, mod->core_layout.base, code_segment_size);
 #else
@@ -351,8 +358,13 @@ int module_list_check(void *data)
 					while(1){
 				
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,6,0)
+						httcsec_mod_memcmp(mod->mem[MOD_TEXT].base+base_offset,mod_info->base+base_offset,mod_info->len_base,&offset);
+						if(match_jumplable_code((unsigned long )mod->mem[MOD_TEXT].base+base_offset+offset,entries,num_entries) == 1){
+#else
 						httcsec_mod_memcmp(mod->core_layout.base+base_offset,mod_info->base+base_offset,mod_info->len_base,&offset);
 						if(match_jumplable_code((unsigned long )mod->core_layout.base+base_offset+offset,entries,num_entries) == 1){
+#endif
 
 							base_offset += offset;
 #if defined(__x86_64__)
@@ -446,7 +458,9 @@ static int add_module_dmeasure(struct module *mod)
 	
 
 	sm3_init(&ctx);
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,6,0)
+	sm3_update(&ctx, mod->mem[MOD_TEXT].base, code_segment_size);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
 	//code_crc32 = crc32(~0, mod->core_layout.base, code_segment_size);
 	sm3_update(&ctx, mod->core_layout.base, code_segment_size);
 #else
@@ -457,7 +471,9 @@ static int add_module_dmeasure(struct module *mod)
 	//mod_info->code_crc32 = code_crc32;
 	memcpy(mod_info->sm3_hash, sm3_hash, 32);
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)	
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,6,0)
+	memcpy(mod_info->base, mod->mem[MOD_TEXT].base, mod_info->len_base);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
 	memcpy(mod_info->base, mod->core_layout.base, mod_info->len_base);
 #else
 	memcpy(mod_info->base, mod->module_core, mod_info->len_base);

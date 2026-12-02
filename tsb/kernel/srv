@@ -119,6 +119,10 @@ start_platform()
         chmod 666 /dev/httcsec
 }
 
+start_operation()
+{
+        /sbin/insmod ${INSTALL_PATH}/tsb/file_capture.ko
+}
 
 
 
@@ -301,8 +305,10 @@ start_fac()
 }
 
 
-
-
+start_net()
+{
+	/sbin/insmod ${INSTALL_PATH}/tsb/httcnet.ko
+}
 
 tsb_start()
 {
@@ -322,7 +328,7 @@ tsb_start()
 		echo "insmod platform ko error!!!"
 		exit 1
 	fi
-
+   
 	start_smeasure
 	if [ $? -ne 0 ]; then
 		echo "insmod httcsmeasure ko error!!!"
@@ -343,6 +349,11 @@ tsb_start()
 
 
 
+	start_net
+	if [ $? -ne 0 ]; then
+		echo "insmod httcnet ko error!!!"
+		exit 1
+	fi
 }
 
 tsb_stop()
@@ -350,10 +361,11 @@ tsb_stop()
 	rmmod httcfac
 	rmmod httcdmeasure
 	rmmod httcsmeasure
+	rmmod httcnet
 
 	while true
 	do
-        	refcount=`lsmod | egrep "^platform" | awk '{print $3}'`
+        	refcount=`lsmod | grep -E "^platform" | awk '{print $3}'`
         	if [ -z "$refcount" ]; then
                 	break
         	fi

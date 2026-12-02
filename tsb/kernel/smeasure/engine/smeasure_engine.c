@@ -15,6 +15,12 @@
 #include <linux/time.h>
 #include <linux/workqueue.h>
 #include <linux/slab.h>
+#include <linux/namei.h>
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+#include <linux/percpu_counter.h>
+#endif
+
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
 #include <linux/sched/task_stack.h>
@@ -39,16 +45,21 @@
 #include "policy/feature_configure.h"
 #include "tcsapi/tcs_policy_def.h"
 #include "tsbapi/tsb_log_notice.h"
+#include "tcsapi/tcs_auth.h"
 #include "log/log.h"
 #include "tpcm/tpcmif.h"
 #include "accessctl/accessctl.h"
 
+#ifdef BLACKLIST
+#include "../policy/blacklist/blacklist_module.h"
+#include "../policy/exp_path_policy/exp_path.h"
+#endif
 
-
+#define EXP_PROCESS_SIMULATOR "HTtpcmService"
 //#define LSM_UNLINK 1
 
 static unsigned long k_kallsyms_lookup_name = INVALID_DATA_FULL_FF;
-module_param(k_kallsyms_lookup_name, ulong, 0644);
+module_param(k_kallsyms_lookup_name, ulong, 0400);
 MODULE_PARM_DESC(k_kallsyms_lookup_name, "ulong kallsyms lookup name");
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 33)
 static unsigned long (*httc_kallsyms_lookup_name) (const char *name);
@@ -68,25 +79,24 @@ static int prepare_sec_domain(struct sec_domain *sec_d, struct task_struct *tsk,
 {
 	int ret = 0;
 	int path_len = 0;
-	char *fullpath;
+	char *fullpath = NULL;
 	char *taskpath = NULL;
 	int task_type = 0;
 
 	fullpath = vfs_get_fullpath(obj, type);
 	if (!fullpath) {
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], fullpath is NULL!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], fullpath is NULL!\n", __func__);
 		ret = -EINVAL;
 		goto pass;
 	}
 
-//???2700???3.0.8?·Ú????????get_mm_exe_file????
+//å¥”å›¾2700é¡¹ç›®3.0.8ç‰ˆæœ¬å†…æ ¸ï¼Œè°ƒç”¨get_mm_exe_fileé˜»å¡ž
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 	taskpath = vfs_get_fullpath(tsk, TYPE_TASK);
 #endif
 	if (!taskpath) {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 		DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], taskpath is current->comm[%s]!\n", __func__, tsk->comm);
-
 #endif
 		taskpath = tsk->comm;
 		task_type = 1;
@@ -117,6 +127,8 @@ pass:
 	vfs_put_fullpath(fullpath);
 	return ret;
 }
+int check_pri_whitelist(long long inode_id, long long super_block_id, unsigned char * hash_bytes);
+
 
 
 
@@ -140,8 +152,8 @@ static void my_work_handler(struct work_struct *work) {
 	unsigned char policy_digest[256] = { 0 };
 	int len=0, hash_len=0;
 	unsigned char file_digest[LEN_HASH] = { 0 };
-	struct file *file_critical;
-	struct sec_domain *sec_d;
+	struct file *file_critical = NULL;
+	struct sec_domain *sec_d = NULL;
 //	printk("into my_work_handler----\r\n");
 
    struct my_data *audit = container_of(work,struct my_data,my_work.work);
@@ -182,7 +194,7 @@ static void my_work_handler(struct work_struct *work) {
 #endif
 
 	if(audit->result)
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], fullpath[%s] critical confile is fixed, donot rm\n",__func__, sec_d->obj_name);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], fullpath[%s] critical confile is fixed, donot rm\n",__func__, sec_d->obj_name);
 
 audit_log:
 	DEBUG_MSG(HTTC_TSB_DEBUG,"audit->result=%d\r\n",audit->result);
@@ -223,7 +235,7 @@ void smeasure_file_work_init(void)
 	audit_data=(struct my_data *)kmalloc(sizeof(struct my_data)*RM_MAX_SIZE, GFP_KERNEL);
 	if(!audit_data)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], malloc audit faill!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_DEBUG,"Enter:[%s], malloc audit faill!\n", __func__);
 		return;	
 	}
 	my_workqueue = create_workqueue("my_workqueue");
@@ -259,28 +271,192 @@ void smeasure_file_work_exit(void)
 
 #endif
 
-
+#ifdef BLACKLIST
+#define BLACK_INTERCEPT_MAGIC	100
 static int whitelist_check(struct file *file, int mask, int type)
 {
 	int retval, ret = 0;
-	int skip = 0;
+	int black_list_mode = 0;
 	unsigned int user = 0;
-	struct sec_domain *sec_d;
-	int flag = 0;
-	smeasure_wqueue_t *queue = NULL;
+	struct sec_domain *sec_d = NULL;
+	blacklist_node* node = NULL;
 	struct task_struct *tsk = current;
 
-
+	if(whitelist_feature.control_mode == 0)
+		black_list_mode = 1;	
+		
 	sec_d = kzalloc(sizeof(struct sec_domain), GFP_KERNEL);
 	if (!sec_d) {
 		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], kzalloc error!\n", __func__);
 		ret = -ENOMEM;
 		goto out;
 	}
-
+	
 	ret = prepare_sec_domain(sec_d, tsk, (void *)file, TYPE_FILE);
 	if (ret) {
 		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], prepare sec domain err!\n", __func__);
+		ret=0;
+                goto out;
+	}
+	
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
+	user = __kuid_val(current->cred->uid);
+#else
+	user = current->cred->uid;
+#endif
+
+	if (!file_integrity_valid)
+	{
+		DEBUG_MSG(HTTC_TSB_INFO, "tpcm_hash and whitelist file_hash is different error\n");
+		ret = -EACCES;
+		goto audit_log;
+	}
+
+#ifdef EXP_PATH
+	//in exp_path list
+	if (search_exp_list_by_path(sec_d->obj_name))
+	{
+		DEBUG_MSG(HTTC_TSB_DEBUG, "path in exp_list %s \n", sec_d->obj_name);
+		ret = 0;
+		goto out;
+	}
+#endif			
+
+
+	if(black_list_mode)//black mode,multi use smeasure control mode 0;
+	{
+		//check blacklist
+		node = search_list_by_path(sec_d->obj_name);//maybe need to modify 
+
+		if(node){
+			ret = -BLACK_INTERCEPT_MAGIC;
+			memcpy(sec_d->sub_hash, node->entry.hash, HASH_LEN);
+			goto audit_log;
+		}
+	}
+	
+
+
+
+	//DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], cache_mode[%d] measure_mode[%d] control_mode[%d]!\n", __func__, whitelist_feature.cache_mode, whitelist_feature.measure_mode, whitelist_feature.control_mode);
+	if (whitelist_feature.cache_mode) {
+	/*check whitelist cache */
+		ret = check_whitelist_cache(file, sec_d->obj_name, sec_d->sub_hash);
+		if (ret == 0) {
+			goto audit_log;
+		}
+	}
+
+	ret = digest_check(file, sec_d, type);
+
+	
+#ifdef THRID_POLICY
+	if(ret){
+		if(check_pri_whitelist(file->f_inode->i_ino,file->f_inode->i_sb->s_dev,sec_d->sub_hash) == 1){
+			DEBUG_MSG(HTTC_TSB_DEBUG,"OK  %lu, %lu\n",file->f_inode->i_ino,file->f_inode->i_sb->s_dev);
+			for(i = 0;i<32; i++){
+				DEBUG_MSG(HTTC_TSB_DEBUG,"tttt %02x\n",sec_d->sub_hash[i]);
+			}
+			DEBUG_MSG(HTTC_TSB_DEBUG,"tttt  in tmp whitleist!\n");
+			ret = 0;
+		}else{
+			DEBUG_MSG(HTTC_TSB_DEBUG,"tttt1111	%lu, %lu\n",file->f_inode->i_ino,file->f_inode->i_sb->s_dev);
+			for(i = 0;i<32; i++){
+				DEBUG_MSG(HTTC_TSB_DEBUG,"tttt %02x\n",sec_d->sub_hash[i]);
+			}
+	
+			DEBUG_MSG(HTTC_TSB_DEBUG,"tttt  not in tmp whitleist!\n");
+		}
+	}
+#endif
+	switch (ret) {
+
+		case DC_PASS:
+			ret = 0;
+			break;
+		case DC_FORBID:
+			ret = -EACCES;
+			goto audit_log;
+		case DC_ERROR_PASS:
+		default:
+			ret = 0;
+			DEBUG_MSG(HTTC_TSB_INFO,"system error, pass\n");
+			goto out;
+	}
+		
+	/* set whitelist cache */
+	if (whitelist_feature.cache_mode)
+		set_whitelist_cache(file, sec_d->obj_name, sec_d->sub_hash);
+	
+audit_log:
+
+
+	//2?????
+	if (ret != 0)
+	{
+
+		if (mask == WHITELIST_OPERATE_EXEC && type == SCRIPT_CTL)
+		{
+			if (bypass_whitelist(file, sec_d->obj_name, mask, type) == 0)
+			{
+				ret = 0;
+			}
+		}
+
+	}
+
+
+
+
+	if(black_list_mode){
+		if((ret)&&(ret != BLACK_INTERCEPT_MAGIC)){
+			sync_trust_status(1);
+		}
+	}
+	
+	retval = (ret < 0) ? RESULT_FAIL : RESULT_SUCCESS;
+	if (retval == RESULT_SUCCESS)
+		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], user:[%d], pid:[%d], subject:[%s], object:[%s], type:[%d] OK!\n",
+		__func__, user, current->pid, sec_d->sub_name, sec_d->obj_name, type);
+	else
+		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], user:[%d], pid:[%d], subject:[%s], object:[%s], type:[%d] failed!\n",
+		__func__, user, current->pid, sec_d->sub_name, sec_d->obj_name, type);
+	
+	keraudit_log(TYPE_WHITELIST, mask, retval, sec_d, user, current->pid);
+	
+out:
+	if (sec_d)
+			kfree(sec_d);
+
+	
+	return (black_list_mode) ? ((ret == -BLACK_INTERCEPT_MAGIC) ? -EACCES: 0) : ((retval == RESULT_SUCCESS)?0:ret);
+}
+
+#else
+
+static int whitelist_check(struct file *file, int mask, int type)
+{
+	int retval, ret = 0;
+#ifdef THRID_POLICY
+	int i = 0;
+#endif
+	int skip = 0;
+	unsigned int user = 0;
+	struct sec_domain *sec_d = NULL;
+	struct task_struct *tsk = current;
+	//int use_cache = get_whitelist_measure_use_cache();
+	//int measure_mode = get_whitelist_measure_mode();
+
+	sec_d = kzalloc(sizeof(struct sec_domain), GFP_KERNEL);
+	if (!sec_d) {
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], kzalloc hter!\n", __func__);
+		ret = -ENOMEM;
+		goto out;
+	}
+
+	ret = prepare_sec_domain(sec_d, tsk, (void *)file, TYPE_FILE);
+	if (ret) {
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], prepare sec domain hter!\n", __func__);
 		ret=0;
                 goto out;
 	}
@@ -293,11 +469,12 @@ static int whitelist_check(struct file *file, int mask, int type)
 
 	if (!file_integrity_valid)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], whitelist policy file integrity check fail!\n",__func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "tpcm_hash and whitelist file_hash is different error\n");
 		ret = -EACCES;
 		goto audit_log;
 	}
 
+	//DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], cache_mode[%d] measure_mode[%d] control_mode[%d]!\n", __func__, whitelist_feature.cache_mode, whitelist_feature.measure_mode, whitelist_feature.control_mode);
 	if (whitelist_feature.cache_mode) {
 		/*check whitelist cache */
 		ret = check_whitelist_cache(file, sec_d->obj_name, sec_d->sub_hash);
@@ -319,40 +496,64 @@ ret = digest_check(file, sec_d, type);
 		ret = digest_check_tpcm_simple(file, sec_d, type);
 		break;
 	case PROCESS_MEASURE_MODE_TCS_MEASURE:
-
-		queue = smeasure_wqueue_handle(sec_d->obj_name ,&ret ,&flag);
-		if(!queue && (flag == 3))
 		{
-			switch (ret)
-			{
-			case DC_PASS:
-				ret = 0;
-				break;
-			case DC_FORBID:
-				ret = -EACCES;
-				break;
-			case DC_EAUDIT_PASS:
-				ret = -EACCES;
-				skip = 1;
-				break;
-			case DC_ERROR_PASS:
-			default:
-				ret = 0;
+			smeasure_wqueue_t* queue = NULL;
+			int flag = 0;
+		
+
+
+			queue = smeasure_wqueue_handle(sec_d->obj_name ,&ret ,&flag);
+			if(!queue && (flag == 3)){
+
+				switch (ret)
+				{
+					case DC_PASS:
+						ret = 0;
+						break;
+					case DC_FORBID:
+						ret = -EACCES;
+						break;
+					case DC_EAUDIT_PASS:
+						ret = -EACCES;
+						skip = 1;
+						break;
+					case DC_ERROR_PASS:
+					default:
+						ret = 0;
+				}
+				goto out;
 			}
-			goto out;
+			ret = digest_check_tpcm(file, sec_d, type);
+			if(queue){
+				smeasure_wqueue_wake_up(queue ,ret);
+			}
+			break;
 		}
-		ret = digest_check_tpcm(file, sec_d, type);
-		if(queue){
-			smeasure_wqueue_wake_up(queue ,ret);
-		}
-		break;
 	default:
 		ret = 0;
-		DEBUG_MSG(HTTC_TSB_INFO,"measure_mode error, pass\n");
+		DEBUG_MSG(HTTC_TSB_INFO,"measure_mode hter, pass\n");
 		goto out;
 	}
 #endif
+#ifdef THRID_POLICY
+        if(ret){
+                if(check_pri_whitelist(file->f_inode->i_ino,file->f_inode->i_sb->s_dev,sec_d->sub_hash) == 1){
+                         DEBUG_MSG(HTTC_TSB_DEBUG,"OK  %lu, %lu\n",file->f_inode->i_ino,file->f_inode->i_sb->s_dev);
+                         for(i = 0;i<32; i++){
+                                 DEBUG_MSG(HTTC_TSB_DEBUG,"tttt %02x\n",sec_d->sub_hash[i]);
+                         }
+                         DEBUG_MSG(HTTC_TSB_DEBUG,"tttt  in tmp whitleist!\n");
+                        ret = 0;
+                }else{
+                         DEBUG_MSG(HTTC_TSB_DEBUG,"tttt1111   %lu, %lu\n",file->f_inode->i_ino,file->f_inode->i_sb->s_dev);
+                         for(i = 0;i<32; i++){
+                                 DEBUG_MSG(HTTC_TSB_DEBUG,"tttt %02x\n",sec_d->sub_hash[i]);
+                         }
 
+                        DEBUG_MSG(HTTC_TSB_DEBUG,"tttt  not in tmp whitleist!\n");
+                }
+        }
+#endif
 	switch (ret) {
 	case DC_PASS:
 		ret = 0;
@@ -383,10 +584,10 @@ audit_log:
 
 
 
-
 	if (!whitelist_feature.control_mode)
 	{
 		skip = 1;
+		//æŽ§åˆ¶å¼€å…³å…³é—­ï¼Œåº¦é‡å¤±è´¥æ—¶ï¼Œéœ€è¦æ”¹å˜å¯ä¿¡çŠ¶æ€
 		if(ret)
 			sync_trust_status(1);
 	}
@@ -396,7 +597,7 @@ audit_log:
 		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], user:[%d], pid:[%d], subject:[%s], object:[%s], type:[%d] OK!\n",
 		__func__, user, current->pid, sec_d->sub_name, sec_d->obj_name, type);
 	else
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], user:[%d], pid:[%d], subject:[%s], object:[%s], type:[%d] failed!\n",
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], user:[%d], pid:[%d], subject:[%s], object:[%s], type:[%d] hter!\n",
 		__func__, user, current->pid, sec_d->sub_name, sec_d->obj_name, type);
 
 	keraudit_log(TYPE_WHITELIST, mask, retval, sec_d, user, current->pid);
@@ -407,7 +608,7 @@ out:
 	return (skip) ? 0 : ret;
 }
 
-
+#endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 #ifdef CONFIG_MMU
@@ -426,7 +627,15 @@ static void acct_arg_size(struct linux_binprm *bprm, unsigned long pages)
 		return;
 
 	bprm->vma_pages = pages;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 5, 0)
+#if   LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	unsigned long flags;
+	struct percpu_counter* fbc = &mm->rss_stat[MM_ANONPAGES];
+
+	local_irq_save(flags);
+	fbc->count += diff;
+	local_irq_restore(flags);
+
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 5, 0)
 	atomic_long_add(pages, &mm->rss_stat.count[MM_FILEPAGES]);
 #else
 	add_mm_counter(mm, MM_ANONPAGES, diff);
@@ -455,8 +664,9 @@ static struct page *get_arg_page(struct linux_binprm *bprm, unsigned long pos,
 	 * We are doing an exec().  'current' is the process
 	 * doing the exec and bprm->mm is the new process's mm.
 	 */
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	ret = get_user_pages_remote(bprm->mm, pos, 1, gup_flags, &page, NULL);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	ret = get_user_pages_remote(bprm->mm, pos, 1, gup_flags,
 				    &page, NULL, NULL);
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0)
@@ -563,20 +773,18 @@ static struct page *get_arg_page(struct linux_binprm *bprm, unsigned long pos,
 #endif
 
 #ifdef CONFIG_MMU
-static void httc_put_arg_page(struct page* page)
+static void httc_put_arg_page(struct page *page)
 {
 	put_page(page);
 }
 #else
-static void httc_put_arg_page(struct page* page)
+static void httc_put_arg_page(struct page *page)
 {
 }
 #endif
 
 struct page *(*httc_get_arg_page) (struct linux_binprm * bprm,
 	unsigned long pos, int write);
-
-
 
 static inline int is_valid_character(char c)
 {
@@ -588,9 +796,9 @@ static inline int is_valid_character(char c)
 }
 
 
-static int is_valid_args_name(const char* args, char* name)
+static int is_valid_args_name(const char *args, char *name)
 {
-	char* p = NULL;
+	char *p = NULL;
 	char buf[896] = { 0 };
 	int len = 0;
 	int copy_base = 0;
@@ -600,11 +808,10 @@ static int is_valid_args_name(const char* args, char* name)
 
 	p = strchr(args, ' ');
 	if (p) {
-		len = p - args;
+		len = p -args;
 		strncpy(buf, args, sizeof(buf));
 		name[p - args] = '\0';
-	}
-	else {
+	} else {
 		strncpy(buf, args, sizeof(buf));
 		len = strlen(args);
 	}
@@ -612,25 +819,25 @@ static int is_valid_args_name(const char* args, char* name)
 	do {
 		if (is_valid_character(buf[copy_base]))
 			break;
-	} while (copy_base++);
+	} while(copy_base++);
 
 	do {
-		if (is_valid_character(buf[len - 1]))
+		if (is_valid_character(buf[len-1]))
 			break;
-	} while (len--);
+	} while(len--);
 
 	strncpy(name, &buf[copy_base], sizeof(buf));
 
 	return 1;
 }
 
-static int valid_args_name_from_bprm(struct linux_binprm* bprm, char* name)
+static int valid_args_name_from_bprm(struct linux_binprm *bprm, char *name)
 {
 	int ret = 0;
 	unsigned long offset, pos;
-	char* kaddr;
-	struct page* page;
-	char* argv = NULL;
+	char *kaddr;
+	struct page *page;
+	char *argv = NULL;
 	int i = 0;
 	int argc = 0;
 	int count = 0;
@@ -644,7 +851,7 @@ static int valid_args_name_from_bprm(struct linux_binprm* bprm, char* name)
 
 	argv = kmalloc(PAGE_SIZE, GFP_ATOMIC);
 	if (NULL == argv) {
-		DEBUG_MSG(HTTC_TSB_INFO, "alloc page error\n");
+		DEBUG_MSG(HTTC_TSB_INFO,"alloc page hter\n");
 		return -1;
 	}
 	memset(argv, 0, PAGE_SIZE);
@@ -663,28 +870,27 @@ static int valid_args_name_from_bprm(struct linux_binprm* bprm, char* name)
 #endif
 		for (i = 0; offset < PAGE_SIZE && count < argc && i < PAGE_SIZE;
 			offset++, pos++) {
-			if (kaddr[offset] == '\0') {
-				count++;
-				pos++;
-				//printk("argv %d is %s\n", count, argv);
-				if (count > 1) {
-					if (is_valid_args_name(argv, name)) {
-						ret = 1;
-						break;
-					}
-					else {
-						ret = 0;
-						break;
-					}
+				if (kaddr[offset] == '\0') {
+					count++;
+					pos++;
+					//KMSG("argv %d is %s\n", count, argv);
+					if (count > 1) {
+						if (is_valid_args_name(argv, name)) {
+							ret = 1;
+							break;
+						} else {
+							ret = 0;
+							break;
+						}
 
+					}
+					memset(argv, 0, PAGE_SIZE);
+					memset(buf, 0, sizeof(buf));
+					i = 0;
+					continue;
 				}
-				memset(argv, 0, PAGE_SIZE);
-				memset(buf, 0, sizeof(buf));
-				i = 0;
-				continue;
-			}
-			argv[i] = kaddr[offset];
-			i++;
+				argv[i] = kaddr[offset];
+				i++;
 		}
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 4, 0)
@@ -706,13 +912,120 @@ out:
 }
 
 
-static int check_script_process(struct linux_binprm* bprm)
+//return value   
+static int check_systemctl_from_bprm(struct linux_binprm *bprm)
+{
+	int ret = 0;
+	unsigned long offset, pos;
+	char *kaddr;
+	struct page *page;
+	char *argv = NULL;
+	int i = 0;
+	int argc = 0;
+	int count = 0;
+	char buf[32] = { 0 };
+	char name1[896] = {0};
+	char name2[896] = {0};
+
+	if (!bprm){
+		DEBUG_MSG(HTTC_TSB_INFO,"input parameter error\n");
+		ret = -1;
+		goto out;
+	}
+
+	argc = bprm->argc;
+	pos = bprm->p;
+
+	argv = kmalloc(PAGE_SIZE, GFP_ATOMIC);
+	if (NULL == argv) {
+		DEBUG_MSG(HTTC_TSB_INFO,"alloc page error\n");
+		ret = -1;
+		goto out;
+	}
+	memset(argv, 0, PAGE_SIZE);
+
+	do {
+		offset = pos & ~PAGE_MASK;
+		page = httc_get_arg_page(bprm, pos, 0);
+		if (!page) {
+			ret = -1;
+			goto out;
+		}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 4, 0)
+		kaddr = kmap_atomic(page);
+#else
+		kaddr = kmap_atomic(page, KM_USER0);
+#endif
+
+		for (i = 0; offset < PAGE_SIZE && count < argc && i < PAGE_SIZE;
+			offset++, pos++) {
+				if (kaddr[offset] == '\0') {
+					count++;
+					pos++;
+					if (count > 2) {
+						if (is_valid_args_name(argv, name2)) {
+							ret = 1;
+							break;
+						} else {
+							ret = 0;
+							break;
+						}
+
+					}else if(count > 1){
+						if (is_valid_args_name(argv, name1)) {
+							
+						}else{
+							break;	
+						}
+					}
+					memset(argv, 0, PAGE_SIZE);
+					memset(buf, 0, sizeof(buf));
+					i = 0;
+					continue;
+				}
+				argv[i] = kaddr[offset];
+				i++;
+		}
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 4, 0)
+		kunmap_atomic(kaddr);
+#else
+		kunmap_atomic(kaddr, KM_USER0);
+#endif
+		httc_put_arg_page(page);
+
+		if (ret)
+			break;
+
+	} while (offset == PAGE_SIZE);
+
+	kfree(argv);
+
+	if((strncmp(name1,"stop",strlen("stop")) == 0) || (strncmp(name1,"restart",strlen("restart")) == 0)){
+
+		if(strncmp(name2,"httcsec",strlen("httcsec")) == 0){
+			ret = -EACCES; 	
+		}
+	}
+
+
+out:
+	return ret;
+	
+}
+
+
+
+
+
+
+static int check_script_process(struct linux_binprm *bprm)
 {
 	int ret = 0;
 	char name[896] = { 0 };
-	struct file* fp = NULL;
-	char* p = NULL;
-	char* ptr = NULL;
+	struct file *fp = NULL;
+	char *p = NULL;
+	char *ptr = NULL;
 
 	p = strrchr(bprm->interp, '/');
 	if (!p)
@@ -730,26 +1043,25 @@ static int check_script_process(struct linux_binprm* bprm)
 		(strncmp(ptr, "perl", strlen("perl")) == 0) ||
 		(strncmp(ptr, "ruby", strlen("ruby")) == 0) ||
 		(strcmp(ptr, "sh") == 0)) {
-		if (bprm->argc == 1)
-			goto out;
+			if (bprm->argc == 1)
+				goto out;
 
-		if (valid_args_name_from_bprm(bprm, name) == 1) {
-			/* DEBUG_MSG(HTTC_TSB_DEBUG, "script process:%s\n", name); */
-			if (strlen(name) <= 0) {
-				goto out;
+			if (valid_args_name_from_bprm(bprm, name) == 1) {
+				/* DEBUG_MSG(HTTC_TSB_DEBUG, "script process:%s\n", name); */
+				if (strlen(name) <= 0) {
+					goto out;
+				}
+				fp = filp_open(name, O_RDONLY, 0);
+				if (IS_ERR(fp) || !fp) {
+					DEBUG_MSG(HTTC_TSB_DEBUG, "[%s] filp_open [%s] error [%ld], pass!\n", __func__, name, PTR_ERR(fp));
+					goto out;
+				}
+				ret = whitelist_check(fp, WHITELIST_OPERATE_EXEC, SCRIPT_CTL);
+				filp_close(fp, NULL);
+			} else {  // do nothing
+				DEBUG_MSG(HTTC_TSB_DEBUG, "[%s] %s parse over, skip\n", __func__, bprm->interp);
+				/* ret = -EINVAL; */
 			}
-			fp = filp_open(name, O_RDONLY, 0);
-			if (IS_ERR(fp) || !fp) {
-				DEBUG_MSG(HTTC_TSB_DEBUG, "[%s] filp_open [%s] error [%ld], pass!\n", __func__, name, PTR_ERR(fp));
-				goto out;
-			}
-			ret = whitelist_check(fp, WHITELIST_OPERATE_EXEC, SCRIPT_CTL);
-			filp_close(fp, NULL);
-		}
-		else {  // do nothing
-			DEBUG_MSG(HTTC_TSB_DEBUG, "[%s] %s parse over, skip\n", __func__, bprm->interp);
-			/* ret = -EINVAL; */
-		}
 	}
 
 out:
@@ -760,6 +1072,8 @@ static int smeasure_bprm_check_security(struct linux_binprm *bprm)
 {
 	int ret = 0;
 	struct elfhdr elf_ex;
+
+	char *p_filename = NULL;
 
 	if(!whitelist_feature.is_enabled)
 		return ret;
@@ -774,16 +1088,36 @@ static int smeasure_bprm_check_security(struct linux_binprm *bprm)
 	if (!bprm->file)
 		goto pass;
 
+	if(!bprm->filename)
+		goto pass;
+
 	elf_ex = *((struct elfhdr *)bprm->buf);
+
+	p_filename = strrchr(bprm->filename,'/');
+
+	if(p_filename == NULL){
+		goto normal_process;
+	}
+		
+	if((strncmp(p_filename,"/systemctl",strlen("/systemctl")) == 0) && (bprm->argc == 3)){
+		
+		ret = check_systemctl_from_bprm(bprm);	
+
+		if((ret == -EACCES )&&(get_protect_switch())){
+			goto pass;			
+		}
+	}
+
+
+
+normal_process:
 
 	if (elf_ex.e_type != ET_EXEC && elf_ex.e_type != ET_DYN) {
 		ret = whitelist_check(bprm->file, WHITELIST_OPERATE_EXEC, SCRIPT_CTL);
 	} else {
 		ret = whitelist_check(bprm->file, WHITELIST_OPERATE_EXEC, EXEC_CTL);
 		if (ret == 0 && bprm->argc >= 2)
-		{
 			ret = check_script_process(bprm);
-		}
 	}
 
 	/* program exec trigger dmeasure */
@@ -964,19 +1298,18 @@ static struct module *get_module_struct(Elf_Ehdr * hdr, unsigned long len)
 {
 	Elf_Shdr *sechdrs;
 	struct module *mod;
-	char *secstrings;
+	char *secstrings, *strtab = NULL;
 	unsigned int i;
+	unsigned int symindex = 0;
+	unsigned int strindex = 0;
 	unsigned int modindex;
 
 	/* Convenience variables */
-	sechdrs =(Elf_Shdr*)((char*)hdr + hdr->e_shoff);
-	secstrings =(char*) ((char*)hdr + sechdrs[hdr->e_shstrndx].sh_offset);
+	sechdrs = (void *)hdr + hdr->e_shoff;
+	secstrings = (void *)hdr + sechdrs[hdr->e_shstrndx].sh_offset;
 	sechdrs[0].sh_addr = 0;
 
-	for (i = 1; i < hdr->e_shnum; i++) 
-	{
-		//unsigned int strindex = 0;
-	
+	for (i = 1; i < hdr->e_shnum; i++) {
 		if (sechdrs[i].sh_type != SHT_NOBITS
 			&& len < sechdrs[i].sh_offset + sechdrs[i].sh_size)
 			return NULL;
@@ -985,10 +1318,10 @@ static struct module *get_module_struct(Elf_Ehdr * hdr, unsigned long len)
 		sechdrs[i].sh_addr = (size_t) hdr + sechdrs[i].sh_offset;
 
 		/* Internal symbols and strings. */
-		if (sechdrs[i].sh_type == SHT_SYMTAB) 
-		{
-		
-			//strindex = sechdrs[i].sh_link;
+		if (sechdrs[i].sh_type == SHT_SYMTAB) {
+			symindex = i;
+			strindex = sechdrs[i].sh_link;
+			strtab = (char *)hdr + sechdrs[strindex].sh_offset;
 		}
 #ifndef CONFIG_MODULE_UNLOAD
 		/* Don't load .exit sections */
@@ -1030,12 +1363,17 @@ static int smeasure_init_module(void __user * umod, unsigned long len,
 	}
 
 	if (len < sizeof(*hdr))
+	{
 		return -ENOEXEC;
+	}
 
 	if (len > 64 * 1024 * 1024 || (hdr = vmalloc(len)) == NULL)
+	{
 		return -ENOMEM;
+	}
 
-	if (copy_from_user(hdr, umod, len) != 0) {
+	if (copy_from_user(hdr, umod, len) != 0) 
+	{
 		err = -EFAULT;
 		goto free_hdr;
 	}
@@ -1067,14 +1405,14 @@ static int smeasure_init_module(void __user * umod, unsigned long len,
 		keraudit_log(TYPE_WHITELIST, WHITELIST_OPERATE_EXEC, RESULT_SUCCESS, &sec_d, user, current->pid);	//success audit log
 	} else {
 		KernelModuleCount_add();
-		DEBUG_MSG(HTTC_TSB_INFO, "mod_name[%s], check failed!\n",  mod_name);
+		DEBUG_MSG(HTTC_TSB_INFO, "mod_name[%s], check hter!\n",  mod_name);
 		keraudit_log(TYPE_WHITELIST, WHITELIST_OPERATE_EXEC, RESULT_FAIL, &sec_d, user, current->pid);	//fail audit log
 		err = -EACCES;
 	}
 
 	if (!whitelist_feature.control_mode)
 	{
-		//???????????????????????????????
+		//æŽ§åˆ¶å¼€å…³å…³é—­ï¼Œåº¦é‡å¤±è´¥æ—¶ï¼Œéœ€è¦æ”¹å˜å¯ä¿¡çŠ¶æ€
 		if(err)
 			sync_trust_status(1);
 		err = 0;
@@ -1156,7 +1494,7 @@ static int smeasure_dentry_open(struct file *file, const struct cred *cred)
 
 	sec_d = kzalloc(sizeof(struct sec_domain), GFP_KERNEL);
 	if (!sec_d) {
-		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], kzalloc error!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], kzalloc hter!\n", __func__);
 		ret = -ENOMEM;
 		goto out;
 	}
@@ -1164,7 +1502,7 @@ static int smeasure_dentry_open(struct file *file, const struct cred *cred)
 	//fullpath = vfs_get_fullpath((void *)file, TYPE_FILE);
 	ret = prepare_sec_domain(sec_d, tsk, (void *)file, TYPE_FILE);
 	if (ret) {
-		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], prepare sec domain err!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], prepare sec domain hter!\n", __func__);
 		ret=0;
                 goto out;
 	}
@@ -1181,7 +1519,7 @@ static int smeasure_dentry_open(struct file *file, const struct cred *cred)
 	file_critical = filp_open(sec_d->obj_name, O_RDONLY, 0);
 	if (IS_ERR(file_critical))
 	{
-		DEBUG_MSG(HTTC_TSB_INFO,"file open error!\n");
+		DEBUG_MSG(HTTC_TSB_INFO,"file open hter!\n");
 		*(end_of_stack(current)+1) = 0;
 		goto out;
 	}
@@ -1189,7 +1527,7 @@ static int smeasure_dentry_open(struct file *file, const struct cred *cred)
 	ret = digest_cal(file_critical, file_digest, LEN_HASH);
 	if (ret < 0) 
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], digest_cal error!\n",__func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], digest_cal hter!\n",__func__);
 		ret = 0;
 		*(end_of_stack(current) + 1) = 0;
 		if (file_critical != NULL)
@@ -1206,7 +1544,7 @@ static int smeasure_dentry_open(struct file *file, const struct cred *cred)
 	ret = -EACCES;
 	while (len<hash_len)
 	{
-		if (memcmp(policy_digest+len, file_digest, LEN_HASH) == 0)//ÎÄ¼þÎÞ±ä»¯·ÅÐÐ
+		if (memcmp(policy_digest+len, file_digest, LEN_HASH) == 0)
 		{
 			ret = 0;
 			break;
@@ -1215,7 +1553,7 @@ static int smeasure_dentry_open(struct file *file, const struct cred *cred)
 	}
 
 	if(ret)
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], fullpath[%s] critical confile is fixed, donot read\n",__func__, sec_d->obj_name);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], fullpath[%s] critical confile is fixed, donot read\n",__func__, sec_d->obj_name);
 
 audit_log:
 	if(ret)
@@ -1266,7 +1604,7 @@ static int smeasure_file_unlink(struct inode * dir, struct dentry * dentry)
 	hash_len = get_critical_confile_digest(sec_d->obj_name, policy_digest, 256);
 
 
-	if (!hash_len)//Ã»ÔÚ°×Ãûµ¥ÀïÃæ·ÅÐÐ
+	if (!hash_len)//æ²¡åœ¨ç™½åå•é‡Œé¢æ”¾è¡Œ
 	{
 		ret = 0;
 		goto out;
@@ -1279,7 +1617,7 @@ static int smeasure_file_unlink(struct inode * dir, struct dentry * dentry)
 	*(end_of_stack(current)+1) = FILE_OPEN_MAGIC;
 	mb();
 
- // ½«×Ô¶¨ÒåÊý¾Ý´«µÝ¸ø¹¤×÷´¦Àíº¯Êý	
+ // å°†è‡ªå®šä¹‰æ•°æ®ä¼ é€’ç»™å·¥ä½œå¤„ç†å‡½æ•°	
 	p_handle = get_audit_data();
 
 	if(p_handle){
@@ -1287,7 +1625,7 @@ static int smeasure_file_unlink(struct inode * dir, struct dentry * dentry)
 		p_handle->sec_d=(struct sec_domain *)kmalloc(sizeof(struct sec_domain), GFP_KERNEL);
 		p_handle->result=ret;
 		memcpy(p_handle->sec_d,sec_d,sizeof(struct sec_domain));
-//°Ñ¹¤×÷·ÅÈë¶ÓÁÐÖÐ
+//æŠŠå·¥ä½œæ”¾å…¥é˜Ÿåˆ—ä¸­
     	queue_delayed_work(my_workqueue, &(p_handle->my_work), msecs_to_jiffies(1000*1));
 	}
 
@@ -1315,6 +1653,23 @@ static int smeasure_task_kill(struct task_struct *p, struct siginfo *info, int s
 		DEBUG_MSG(HTTC_TSB_INFO, "Enter[%s] signal[%x] pid[%d] name[%s] protected!\n", __func__ ,info->si_signo, p->pid,p->comm);
 		return -EAGAIN;
 	}
+
+	if(p->comm){
+		if(strcmp(p->comm,"tpcmproxy") == 0){
+			DEBUG_MSG(HTTC_TSB_INFO,"bmc porxy , invalid process!\n");
+			return -EAGAIN;
+		}
+	}
+	
+	if (p->comm) 
+	{
+		if (strcmp(p->comm,EXP_PROCESS_SIMULATOR) == 0)
+		{
+			DEBUG_MSG(HTTC_TSB_INFO,"simulator porxy , invalid process!\n");
+			return -EAGAIN;
+		}
+	}
+
 
 	if(global_old_hook != NULL && global_old_hook->task_kill != NULL )
 	{
@@ -1349,7 +1704,7 @@ void update_whitelist_conf(struct global_control_policy* p_global_policy, uint32
 		whitelist_feature.cache_mode = p_global_policy->be_measure_use_cache;
 		whitelist_feature.match_mode = p_global_policy->be_program_measure_match_mode;
 
-		//????????tpcm????????
+		//å…¨å±€ç­–ç•¥ä¸Žtpcmç‰¹æ€§è”åŠ¨
 		whitelist_feature.measure_mode = p_global_policy->be_program_measure_mode;
 		if ((p_global_policy->be_program_measure_mode==PROCESS_MEASURE_MODE_TCS_MEASURE) && (!(tpcm_feature & 0x0001)))
 		{
@@ -1359,7 +1714,7 @@ void update_whitelist_conf(struct global_control_policy* p_global_policy, uint32
 		{
 			whitelist_feature.measure_mode=PROCESS_MEASURE_MODE_SOFT;
 		}
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter[%s] whitelist function switch[%d] control switch[%d] cache switch[%d] measure mode[%d]\n", 
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter[%s] whitelist function switch[%d] control switch[%d] cache switch[%d] measure mode[%d]\n", 
 			__func__ ,whitelist_feature.is_enabled, whitelist_feature.control_mode, whitelist_feature.cache_mode, whitelist_feature.measure_mode);
 	}
 }
@@ -1373,7 +1728,7 @@ void whitelist_feature_conf_notify_func(void)
 
 	ret = get_global_feature_conf(&global_policy, &tpcm_feature, &valid_license);
 	if (ret)
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_global_feature_conf error ret[%d]!\n",__func__, ret);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_global_feature_conf hter ret[%d]!\n",__func__, ret);
 	else
 	{
 		process_protection_conf_notify_func(global_policy.be_tsb_flag1);
@@ -1419,7 +1774,7 @@ int find_kallsyms_lookup_name(void)
 	ret = register_kprobe(&kp);
 	if (ret < 0) 
 	{
-		DEBUG_MSG(HTTC_TSB_INFO,"register_kprobe failed, error:%d\n", ret);
+		DEBUG_MSG(HTTC_TSB_INFO,"register_kprobe failed, hter:%d\n", ret);
 		return ret;
         }
 
@@ -1430,7 +1785,6 @@ int find_kallsyms_lookup_name(void)
 }
 #endif
 
-
 int get_whitelist_switch(int *whiteswitch)
 {
 
@@ -1440,6 +1794,7 @@ return 0;
 
 }
 EXPORT_SYMBOL_GPL(get_whitelist_switch);
+
 int smeasure_engine_init(void)
 {
     int ret = 0;
@@ -1450,7 +1805,7 @@ int smeasure_engine_init(void)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 33)
 	if (k_kallsyms_lookup_name == INVALID_DATA_FULL_FF ||
 		k_kallsyms_lookup_name == 0) {
-			DEBUG_MSG(HTTC_TSB_INFO,"INVALID argument \n");
+			KMSG("INVALID argument \n");
 			return -EINVAL;
 	}
 
@@ -1479,7 +1834,7 @@ int smeasure_engine_init(void)
 
 	ret = get_global_feature_conf(&global_policy, &tpcm_feature, &valid_license);
 	if (ret)
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_global_feature_conf error ret[%d]!\n",__func__, ret);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_global_feature_conf hter ret[%d]!\n",__func__, ret);
 	else
 	{
 		process_protection_conf_notify_func(global_policy.be_tsb_flag1);
@@ -1488,13 +1843,13 @@ int smeasure_engine_init(void)
 	
 	ret = register_feature_conf_notify(FEATURE_WHITELIST, whitelist_feature_conf_notify_func);
 	if (ret)
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], register_feature_conf_notify error ret[%d]!\n",__func__, ret);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], register_feature_conf_notify hter ret[%d]!\n",__func__, ret);
 
   //  ret = httcsec_register_smeasure_engine(&smeasure_engine);
   //  if (ret) {
-  //      printk("Httcsec Register Measure Engine ERROR!\n");
+  //      KMSG("Httcsec Register Measure Engine hter!\n");
   //  } else
-		//printk("Httcsec Register Measure Engine OK!\n");
+		//KMSG("Httcsec Register Measure Engine OK!\n");
 
 	global_self_hook = kzalloc( sizeof(struct httcsec_intercept_module), GFP_KERNEL);
 
@@ -1532,7 +1887,7 @@ int smeasure_engine_init(void)
 
 	ret = httcsec_register_hook(global_old_hook, global_self_hook);
 	if (ret)
-		DEBUG_MSG(HTTC_TSB_INFO,"Httcsec Register Measure Engine ERROR!\n");
+		DEBUG_MSG(HTTC_TSB_INFO,"Httcsec Register Measure Engine hter!\n");
 	else
 		DEBUG_MSG(HTTC_TSB_DEBUG,"Httcsec Register Measure Engine OK!\n");
 	smeasure_wqueue_init();
@@ -1562,5 +1917,4 @@ int smeasure_engine_exit(void)
 
     return ret;
 }
-
 

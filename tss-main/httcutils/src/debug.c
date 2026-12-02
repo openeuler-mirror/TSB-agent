@@ -78,10 +78,6 @@ int httc_util_log_set(const struct httc_util_log_config *in_config)
 
     if (in_config->output == TO_FILE)
     {
-        if (in_config->filename == NULL)
-        {
-            return LOG_CONFIG_FILENAME_NULL;
-        }
         if (strlen(in_config->filename) > MAX_FILENAME)
         {
             return LOG_CONFIG_FILENAME_TOO_LONG;
@@ -102,10 +98,6 @@ int httc_util_log_set(const struct httc_util_log_config *in_config)
     if (in_config->level > HTTC_UTIL_LOG_LEVEL_DEBUG || in_config->level <= HTTC_UTIL_LOG_LEVEL_NONE)
     {
         return LOG_CONFIG_LEVEL_INVALID;
-    }
-    if (in_config->subject == NULL)
-    {
-        return LOG_CONFIG_SUBJECT_NULL;
     }
     if (strlen(in_config->subject) > MAX_SUBJECT)
     {

@@ -113,7 +113,12 @@ static int memread_init(void)
         return result;
     }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+    cls = class_create("memread_cls");
+#else
     cls = class_create(THIS_MODULE, "memread_cls");
+#endif
+
     if (IS_ERR(cls) != 0) {
         printk(KERN_NOTICE "class create failed!");
         result = PTR_ERR(cls);

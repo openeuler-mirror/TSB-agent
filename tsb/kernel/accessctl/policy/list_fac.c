@@ -8,6 +8,8 @@
 #include <linux/dcache.h>
 #include <linux/path.h>
 #include <linux/mman.h>
+#include <linux/hashtable.h>
+#include <linux/namei.h>
 //#include <asm-generic/module.h>
 #include <linux/module.h>
 #include <linux/mm.h>
@@ -19,6 +21,10 @@
 #else
 #include <linux/sched.h>
 #endif
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+#include <linux/mmap_lock.h>
+#endif
+
 #include "list_fac.h"
 #include "policy_fac_cache.h"
 #include "regexp.h"
@@ -28,12 +34,20 @@
 #include "tpcm_def.h"
 #include "msg/command.h"
 #include "tcsapi/tcs_file_protect_def.h"
+
+#ifndef N_DEPEND_DM
 #include "tsbapi/tsb_measure_kernel.h"
+#endif
+
 #include "../../smeasure/policy/hash_whitelist.h"
 #include "../encryption/sm3/sm3.h"
 
+
 LIST_HEAD(g_list_policy_fac);
 rwlock_t policy_fac_lock;
+
+
+
 
 #define FILE_OPEN_MAGIC 0xab12ddef
 int calc_sub_hash(const char *fullpath, unsigned char *hash, int is_file_open)
@@ -56,14 +70,14 @@ int calc_sub_hash(const char *fullpath, unsigned char *hash, int is_file_open)
 		fp = filp_open(fullpath, O_RDONLY, 0);
 	}
 	if (IS_ERR(fp) || !fp) {
-		DEBUG_MSG(HTTC_TSB_INFO,"filp_open [%s] error! error code[%ld]!\n", fullpath, PTR_ERR(fp));
+		DEBUG_MSG(HTTC_TSB_INFO,"filp_open [%s] hter! hter code[%ld]!\n", fullpath, PTR_ERR(fp));
 		ret = -EINVAL;
 		goto err_out;
 	}
 
 	ret = digest_cal(fp, hash, LEN_HASH);
 	if (ret < 0) {
-		DEBUG_MSG(HTTC_TSB_INFO, "digest check [%s] error!\n", fullpath);
+		DEBUG_MSG(HTTC_TSB_INFO,"digest check [%s] hter!\n", fullpath);
 		filp_close(fp, NULL);
 		goto err_out;
 	}
@@ -98,7 +112,7 @@ int task_cal_mem_file_hash(char *fullpath, struct task_struct *task, struct mm_s
 		file = filp_open(fullpath, O_RDONLY, 0);
 	}
 	if (IS_ERR(file)) {
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], filp_open[%s] error!\n", __func__, fullpath);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], filp_open[%s] hter!\n", __func__, fullpath);
 		return -ENOMEM;
 	}
 
@@ -122,20 +136,21 @@ int task_cal_mem_file_hash(char *fullpath, struct task_struct *task, struct mm_s
 
 	pages = kzalloc(npages * sizeof(struct page *), GFP_KERNEL);
 	if (!pages) {
-		DEBUG_MSG(HTTC_TSB_INFO, "No memory, skip measure\n");
+		DEBUG_MSG(HTTC_TSB_INFO,"No memory, skip measure\n");
 		kfree(buff);
 		filp_close(file, NULL);
 		return -ENOMEM;
 	}
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 6, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	ret = get_user_pages(from, npages, 0, pages);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 6, 0)
 	ret = get_user_pages(from, npages, 0, pages, NULL);
 #else
 	ret = get_user_pages(task, mm, from, npages, 0, 0, pages, NULL);
 #endif
 	if (ret != npages) {
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], Get User Page failed. Skip measure .address:[%p] ret:%d, npages:%d\n",
-			__func__, (void*)from, ret, npages);
+		DEBUG_MSG(HTTC_TSB_INFO,"Enter:[%s], Get User Page hter. Skip measure .address:[%p] ret:%d, npages:%d\n",
+			__func__, (void *)from, ret, npages);
 		npages = ret;
 		ret = -ENOMEM;
 		goto out;
@@ -143,13 +158,13 @@ int task_cal_mem_file_hash(char *fullpath, struct task_struct *task, struct mm_s
 
 	for (i = 0; i < npages; i++) {
 		if (!pages[i]) {
-			DEBUG_MSG(HTTC_TSB_INFO, "Get User Page failed. Skip measure \n");
+			DEBUG_MSG(HTTC_TSB_INFO,"Get User Page hter. Skip measure \n");
 			ret = -ENOMEM;
 			goto out;
 		}
 	}
 
-	//Ω¯≥Ã¥˙¬Î∂Œ ˝æ›
+	//ËøõÁ®ã‰ª£Á†ÅÊÆµÊï∞ÊçÆ
 	for (i = 0; i < npages; i++) {
 		plen = min_t(int, length, PAGE_SIZE - off);
 		maddr = kmap(pages[i]);
@@ -160,7 +175,7 @@ int task_cal_mem_file_hash(char *fullpath, struct task_struct *task, struct mm_s
 		length -= plen;
 	}
 
-	// £”‡ ˝æ›¥”Œƒº˛÷–∂¡»°
+	//Ââ©‰ΩôÊï∞ÊçÆ‰ªéÊñá‰ª∂‰∏≠ËØªÂèñ
 	while(1)
 	{
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
@@ -198,7 +213,7 @@ int measure_process(struct sec_domain *sec_d, int is_file_open)
 	unsigned char hash[LEN_HASH] = {0};
 	int ret = 0, len = 0;
 	struct file *exec_file = NULL;
-	struct mm_struct *mm ;
+	struct mm_struct *mm = NULL;
 	struct vm_area_struct *vma = NULL;
 	int file_offset=0;
 	struct task_struct *tsk = current;
@@ -209,30 +224,45 @@ int measure_process(struct sec_domain *sec_d, int is_file_open)
 	exec_file = get_mm_exe_file(mm);
 	if (!exec_file) {
 		mmput(mm);
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_mm_exe_file error!\n", __func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], get_mm_exe_file hter!\n", __func__);
 		return -1;
 	}
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	mmap_read_lock(mm);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	down_read(&mm->mmap_lock);
 #else
 	down_read(&mm->mmap_sem);
 #endif
-	if (!mm->mmap) {
-		DEBUG_MSG(HTTC_TSB_INFO, "mm->mmap is null\n");
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	struct vm_area_struct* temp_vma = find_vma(mm, 0);
+	if (!temp_vma)
+#else
+	if (!mm->mmap)
+#endif
+	{
+		DEBUG_MSG(HTTC_TSB_INFO,"mm->mmap is null\n");
 		ret = -1;
 		goto out;
 	}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	VMA_ITERATOR(vmi, mm, 0);
+#else
 	vma = mm->mmap;
-
-	for (; vma; vma = vma->vm_next) {
+#endif
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	for_each_vma(vmi, vma)
+#else
+	for (; vma; vma = vma->vm_next) 
+#endif
+	{
 
 		if (!vma->vm_file)
 			continue;
 
 		if (!(vma->vm_flags & VM_EXEC)) {
 			file_offset = vma->vm_end - vma->vm_start;
-			DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], sub_name[%s] have special section, len[%d]\n", __func__, sec_d->sub_name, file_offset);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], sub_name[%s] have special section, len[%d]\n", __func__, sec_d->sub_name, file_offset);
 		}
 
 		if ((vma->vm_flags & VM_EXEC) && !(vma->vm_flags & VM_WRITE)) {
@@ -243,20 +273,22 @@ int measure_process(struct sec_domain *sec_d, int is_file_open)
 
 			ret = task_cal_mem_file_hash(sec_d->sub_name, tsk, mm, vma->vm_start, len, file_offset, hash, is_file_open);
 			if (ret || memcmp(sec_d->sub_hash, hash, LEN_HASH)) {
-				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], current process[%s] ret[%d] measure_process error!\n", __func__, sec_d->sub_name, ret);
+				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], current process[%s] ret[%d] measure_process hter!\n", __func__, sec_d->sub_name, ret);
 				ret = -1;
 				goto out;
 			}
 
-			//≤ª–Ë“™—È÷§∂ØÃ¨ø‚
+			//‰∏çÈúÄË¶ÅÈ™åËØÅÂä®ÊÄÅÂ∫ì
 			break;
 		}
 	}
 
 	ret = 0;
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], current process[%s] measure_process success!\n", __func__, sec_d->sub_name);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], current process[%s] measure_process success!\n", __func__, sec_d->sub_name);
 out:
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+	mmap_read_unlock(mm);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	up_read(&mm->mmap_lock);
 #else
 	up_read(&mm->mmap_sem);
@@ -269,13 +301,13 @@ out:
 
 int is_special_kernel_version(void)
 {
-	//“‘œ¬œÓƒøƒ⁄¥Êº∆À„hash”ÎŒƒº˛≤…ºØhash≤ª“ª÷¬£¨◊ﬂÃÿ ‚¡˜≥Ã
-	//CONFIG_CSKY£∫±ºÕº2700œÓƒø    CONFIG_PAGE_SIZE_16KB£∫ƒœ»3310œÓƒø°¢∞¡ÕÿœÓƒø
+	//‰ª•‰∏ãÈ°πÁõÆÂÜÖÂ≠òËÆ°ÁÆóhash‰∏éÊñá‰ª∂ÈááÈõÜhash‰∏ç‰∏ÄËá¥ÔºåËµ∞ÁâπÊÆäÊµÅÁ®ã
+	//CONFIG_CSKYÔºöÂ•îÂõæ2700È°πÁõÆ    CONFIG_PAGE_SIZE_16KBÔºöÂçóÁëû3310È°πÁõÆ„ÄÅÂÇ≤ÊãìÈ°πÁõÆ
 #if defined(CONFIG_CSKY) || defined(CONFIG_PAGE_SIZE_16KB)
 	return 1;
 #endif
 	//if (strcmp(CONFIG_DEFAULT_HOSTNAME, "NARI")==0) {
-	//	//ƒœ»3310œÓƒø£¨Œƒº˛hash”Îƒ⁄¥Êº∆À„hash≤ª“ª÷¬
+	//	//ÂçóÁëû3310È°πÁõÆÔºåÊñá‰ª∂hash‰∏éÂÜÖÂ≠òËÆ°ÁÆóhash‰∏ç‰∏ÄËá¥
 	//	return 1;
 	//}
 
@@ -303,23 +335,28 @@ int query_dac_policy_state(struct mac_policy *p_mac_item, struct sec_domain *sec
 	}
 
 	if(ret>=0) {
-		if (p_mac_item->measure_flags & FILE_PROTECT_MEASURE_ENV) {
-			// ª∑æ≥∂»¡ø
+
+#ifndef N_DEPEND_DM
+		if (p_mac_item->measure_flags & FILE_PROTECT_MEASURE_ENV) 
+		{
+			// ÁéØÂ¢ÉÂ∫¶Èáè
 			ret_measure = tsb_measure_kernel_memory_all();
 			if (ret_measure) {
-				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], current process[%s] measure_env tsb_measure_kernel_memory_all ret_measure[%d] error!\n", __func__, sec_d->sub_name, ret_measure);
+				DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], current process[%s] measure_env tsb_measure_kernel_memory_all ret_measure[%d] hter!\n", __func__, sec_d->sub_name, ret_measure);
 				ret = -1;
 				goto out;
 			}
-			DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], current process[%s] measure_env success!\n", __func__, sec_d->sub_name);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], current process[%s] measure_env success!\n", __func__, sec_d->sub_name);
 		}
 
-		if ((p_mac_item->measure_flags & FILE_PROTECT_MEASURE_PROCESS)) {
-			// Ω¯≥Ã∂»¡ø
+		if ((p_mac_item->measure_flags & FILE_PROTECT_MEASURE_PROCESS) && (!is_special_kernel_version())) {
+			// ËøõÁ®ãÂ∫¶Èáè
 			ret_measure = measure_process(sec_d, is_file_open);
 			if (ret_measure < 0)
 				ret = -1;
 		}
+#endif
+
 	}
 
 out:
@@ -328,18 +365,21 @@ out:
 
 static int mac_wildcard_cmp(struct mac_policy *p_mac_item, char *obj_name, int type)
 {
+	int ret = 0;
 	int len = 0;
+	regexp *comppattern;
+
 	//ordinary
 	if (type == ORDINARY) {
 		return memcmp(p_mac_item->obj_name, obj_name, strlen(p_mac_item->obj_name));
 	}
 	//wildcard
 	if (type == WILDCARD) {
-	   regexp * comppattern = regcomp(p_mac_item->obj_name, &len);
+		comppattern = regcomp(p_mac_item->obj_name, &len);
 		if (comppattern) {
-			int ret = regexec(comppattern, obj_name);
+			ret = regexec(comppattern, obj_name);
 			if (ret != 0) {
-				DEBUG_MSG(HTTC_TSB_INFO, "Mac find %d %s %s\n", ret, p_mac_item->obj_name, obj_name);
+				DEBUG_MSG(HTTC_TSB_DEBUG, "Mac find %d %s %s\n", ret, p_mac_item->obj_name, obj_name);
 				kfree(comppattern);
 				return 0;
 			}
@@ -365,8 +405,8 @@ int query_fac_policy_state(struct sec_domain *sec_d, int is_file_open)
 
 		if(mac_wildcard_cmp(p_mac_item, sec_d->obj_name, WILDCARD) == 0)
 		{
-			read_unlock(&policy_fac_lock);      //±ºÕº2700œÓƒø£¨–Ë“™‘⁄calc_sub_hash÷Æ«∞ Õ∑≈∂¡À¯£¨∑Ò‘Úª·À¿ª˙
-			//º∆À„÷˜ÃÂhash
+			read_unlock(&policy_fac_lock);      //Â•îÂõæ2700È°πÁõÆÔºåÈúÄË¶ÅÂú®calc_sub_hash‰πãÂâçÈáäÊîæËØªÈîÅÔºåÂê¶Âàô‰ºöÊ≠ªÊú∫
+			//ËÆ°ÁÆó‰∏ª‰Ωìhash
 			ret = calc_sub_hash(sec_d->sub_name, hash, is_file_open);
 			if(ret<0)
 			{
@@ -416,7 +456,7 @@ int query_dir_segment_fac_policy_state(struct sec_domain *sec_d, int is_file_ope
 		//if(mac_wildcard_cmp(p_mac_item, sec_d->obj_name, WILDCARD) == 0)
 		if(strncmp(p_mac_item->obj_name+1, obj_name, strlen(obj_name)) == 0)
 		{
-			//º∆À„÷˜ÃÂhash
+			//ËÆ°ÁÆó‰∏ª‰Ωìhash
 			ret = calc_sub_hash(sec_d->sub_name, hash, is_file_open);
 			if(ret<0)
 			{
@@ -465,7 +505,7 @@ int is_empty_mac_policy(void)
 {
 	int ret = -1;
 
-	if(list_empty(&g_list_policy_fac) == 0){
+	if(list_empty(&g_list_policy_fac)){
 		ret = 0;
 	}
 
@@ -476,7 +516,7 @@ static int load_fac_policy(void)
 {
 	int ret = -1;
 	char *buff=NULL, *p=NULL;
-	struct file *file;
+	struct file *file = NULL;
 	char file_path[128] = {0};
 	loff_t offset = 0;
 	int i=0, read_len=0, i_size=0;
@@ -489,7 +529,7 @@ static int load_fac_policy(void)
 	file = filp_open(file_path, O_RDONLY, 0);
 	if (IS_ERR(file))
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "file_protect file open error!\n");
+		DEBUG_MSG(HTTC_TSB_INFO,"file_protect file open hter!\n");
 		return ret;
 	}
 
@@ -501,7 +541,7 @@ static int load_fac_policy(void)
 
 	if (!(buff = vmalloc(i_size)))
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], vmalloc error!\n",__func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], vmalloc hter!\n",__func__);
 		ret = -ENOMEM;
 		goto out;
 	}
@@ -513,12 +553,15 @@ static int load_fac_policy(void)
 #endif
 	if (read_len != i_size)
 	{
-		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kernel_read error!\n",__func__);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], kernel_read hter!\n",__func__);
 		ret = -ENOMEM;
 		goto out;
 	}
 	p = buff;
 	p += 8;
+
+
+	//sm4_hashtable_release();
 
 	write_lock(&policy_fac_lock);
 	while ((p-buff) < read_len)
@@ -526,7 +569,7 @@ static int load_fac_policy(void)
 		p_mac = (struct file_protect_item*)p;
 
 		if(is_exist_mac_policy(p_mac->path)) {
-			DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], fac policy[%s] is existed, invalid operation!\n",__func__, p_mac->path);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], fac policy[%s] is existed, invalid operation!\n",__func__, p_mac->path);
 			p += sizeof(struct file_protect_item);
 			p += (NTOHS(p_mac->be_privileged_process_num)*sizeof(struct file_protect_privileged_process));
 			continue;
@@ -539,7 +582,7 @@ static int load_fac_policy(void)
 		p_mac_item->measure_flags = p_mac->measure_flags;
 		p_mac_item->type = p_mac->type;
 		memcpy(p_mac_item->obj_name, p_mac->path, sizeof(p_mac_item->obj_name));
-		DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], add mac[%s] type[%d] measure_flags[%d] success\n", __func__, p_mac_item->obj_name, p_mac_item->type, p_mac_item->measure_flags);
+		DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], add mac[%s] type[%d] measure_flags[%d] success\n", __func__, p_mac_item->obj_name, p_mac_item->type, p_mac_item->measure_flags);
 
 		p += sizeof(struct file_protect_item);
 		p_mac_item->privileged_process_num = NTOHS(p_mac->be_privileged_process_num);
@@ -553,17 +596,19 @@ static int load_fac_policy(void)
 			memcpy(p_dac_item->process_hash, p_dac->hash, LEN_HASH);
 			memcpy(p_dac_item->sub_name, p_dac->path, sizeof(p_dac_item->sub_name));
 			list_add_tail(&p_dac_item->list, &p_mac_item->list_dac);
-			DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], add dac[%s] privi_type[%d] success\n", __func__, p_dac_item->sub_name, p_dac_item->privi_type);
+			DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], add dac[%s] privi_type[%d] success\n", __func__, p_dac_item->sub_name, p_dac_item->privi_type);
 
 			p += sizeof(struct file_protect_privileged_process);
 		}
+
+		//hook_read_iter(p_mac_item->obj_name);
 		
 		list_add_tail(&p_mac_item->list, &g_list_policy_fac);
 	}
 	write_unlock(&policy_fac_lock);
 	ret = 0;
 
-	DEBUG_MSG(HTTC_TSB_DEBUG, "Enter:[%s], add fac policy success\n", __func__);
+	DEBUG_MSG(HTTC_TSB_INFO, "Enter:[%s], add fac policy success\n", __func__);
 out:	
 	if(file != NULL)
 		filp_close(file, NULL);
@@ -617,16 +662,21 @@ long ioctl_reload_file_protect_policy(unsigned long param)
 	return 0;
 }
 
+
+
+
 void list_fac_init(void)
 {
 	rwlock_init(&policy_fac_lock);
 
+//	hash_init(hooked_inodes);
 	load_fac_policy();
 
-	if (httcsec_io_command_register(COMMAND_RELOAD_FILE_PROTECT_POLICY, (httcsec_io_command_func)ioctl_reload_file_protect_policy)) 
-	{
-	    DEBUG_MSG(HTTC_TSB_INFO, "Command NR duplicated %d.\n", COMMAND_RELOAD_FILE_PROTECT_POLICY);
+
+	if (httcsec_io_command_register(COMMAND_RELOAD_FILE_PROTECT_POLICY, (httcsec_io_command_func)ioctl_reload_file_protect_policy)) {
+		DEBUG_MSG(HTTC_TSB_INFO, "Command NR duplicated %d.\n",COMMAND_RELOAD_FILE_PROTECT_POLICY);
 	}
+
 
 	//DEBUG_MSG(HTTC_TSB_INFO, "mac(file access control) list init success!\n");
 }
@@ -635,4 +685,6 @@ void list_fac_exit(void)
 {
 	httcsec_io_command_unregister(COMMAND_RELOAD_FILE_PROTECT_POLICY, (httcsec_io_command_func)ioctl_reload_file_protect_policy);
 	clean_list_fac();
+
+//	sm4_hashtable_release();
 }
