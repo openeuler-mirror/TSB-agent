@@ -1,0 +1,47 @@
+name: Virtrust nightly build
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 0 * * *" # This repository's scheduler has followed Hong Kong time.
+
+permissions:
+  repository: read
+
+jobs:
+  build:
+    runs-on: [self-hosted, "os=ubuntu"]
+    container:
+      image: openeuler/openeuler:24.03-lts-sp3
+      options: --cap-add=SYS_ADMIN
+      volumes:
+        - tsb-agent-dnf-sp3:/var/cache/dnf
+    steps:
+      - name: Install build and test dependencies
+        shell: bash
+        run: |
+          set -eu
+          rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-openEuler
+          packages=(
+            git gcc-c++ cmake make libboundscheck rapidjson-devel openssl-devel
+            fmt-devel spdlog-devel grpc-devel grpc-plugins protobuf-devel protobuf-compiler
+            gtest-devel libvirt-devel libvirt-daemon libvirt-daemon-driver-qemu
+            libvirt-client openssl util-linux pkgconf
+          )
+          options=(
+            -y --disablerepo='*' --enablerepo=OS,everything,EPOL,update
+            --setopt=keepcache=True --setopt=max_parallel_downloads=6
+            --setopt=install_weak_deps=False --setopt=retries=3
+          )
+          for delay in 10 30; do
+            if dnf "${options[@]}" install "${packages[@]}"; then exit 0; fi
+            echo "Online install failed; trying cached packages."
+            if dnf --cacheonly "${options[@]}" install "${packages[@]}"; then exit 0; fi
+            echo "Retrying in ${delay}s."
+            sleep "$delay"
+          done
+          dnf "${options[@]}" install "${packages[@]}"
+      - name: Checkout
+        uses: checkout
+      - name: Build Virtrust and run auto_test on openEuler
+        run: bash .gitcode/ci/build-virtrust.sh

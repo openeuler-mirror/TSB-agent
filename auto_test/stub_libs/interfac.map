@@ -1,0 +1,7 @@
+{
+  global:
+    GetVRoots; CreateVRoot; StartVRoot; StopVRoot; RemoveVRoot; UpdateMeasure;
+    CheckMeasure; GetReport; VerifyTrustReport; MigrationGetCert; MigrationCheckPeerPk;
+    MigrationGetVrootCipher; MigrationImportVrootCipher; MigrationNotify; TransDupPub;
+  local: *;
+};

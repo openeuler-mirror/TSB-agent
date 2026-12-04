@@ -1,5 +1,9 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
 
+install(FILES migration_result.h
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/virtrust/link/
+        PERMISSIONS OWNER_READ)
+
 set(VIRTRUST_SOURCE_FILES
     ${VIRTRUST_SOURCE_FILES}
     ${PROTO_SRC}
