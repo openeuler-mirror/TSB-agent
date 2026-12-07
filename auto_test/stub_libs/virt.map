@@ -1,0 +1,9 @@
+{
+  global:
+    virConnectOpen; virConnectClose; virConnectListAllDomains; virConnectNumOfDomains;
+    virDomainLookupByName; virDomainFree; virDomainGetID; virDomainGetName;
+    virDomainGetInfo; virDomainGetUUIDString; virDomainCreateWithFlags;
+    virDomainShutdownFlags; virDomainDestroyFlags; virDomainUndefineFlags;
+    virDomainMigrate3; virSetErrorFunc;
+  local: *;
+};

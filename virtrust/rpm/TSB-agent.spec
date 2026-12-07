@@ -73,6 +73,7 @@ install -d -m 750 %{buildroot}%{_bindir}
 install -d -m 750 %{buildroot}%{_includedir}/virtrust
 install -d -m 750 %{buildroot}%{_includedir}/virtrust/api
 install -d -m 750 %{buildroot}%{_includedir}/virtrust/base
+install -d -m 750 %{buildroot}%{_includedir}/virtrust/link
 install -d -m 750 %{buildroot}%{_sysconfdir}/virtrust
 install -d -m 750 %{buildroot}%{_unitdir}
 
@@ -87,6 +88,7 @@ install -m 550 %{output_dir}/bin/libvirtrustd                   %{buildroot}%{_b
 # Header files
 install -m 440 %{output_dir}/include/virtrust/api/*.h           %{buildroot}%{_includedir}/virtrust/api
 install -m 440 %{output_dir}/include/virtrust/base/*.h          %{buildroot}%{_includedir}/virtrust/base
+install -m 440 %{output_dir}/include/virtrust/link/migration_result.h          %{buildroot}%{_includedir}/virtrust/link
 
 # Configuration files
 install -pm 640 %{root_dir}/test/data/config.json               %{buildroot}%{_sysconfdir}/virtrust/config.json
@@ -104,6 +106,8 @@ install -m 644 %{root_dir}/src/libvirtrustd/libvirtrustd.service             %{b
 %{_bindir}/libvirtrustd
 %{_includedir}/virtrust/api/*.h
 %{_includedir}/virtrust/base/*.h
+%dir %{_includedir}/virtrust/link
+%{_includedir}/virtrust/link/migration_result.h
 %{_unitdir}/libvirtrustd.service
 
 %post

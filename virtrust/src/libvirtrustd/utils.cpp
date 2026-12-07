@@ -85,6 +85,10 @@ bool CheckConfigFile(const std::string &path)
 
 std::optional<rapidjson::Document> ReadJsonFile(const std::string &path)
 {
+    if (!IsAbsolutePath(path)) {
+        VIRTRUST_LOG_ERROR("Configuration path must be absolute");
+        return std::nullopt;
+    }
     // canonical path
     auto realPath = CanonicalPath(path);
     if (!realPath) {
