@@ -1,0 +1,8 @@
+{
+  global:
+    guestfs_create; guestfs_set_backend; guestfs_add_drive_opts_argv; guestfs_launch;
+    guestfs_inspect_os; guestfs_inspect_get_mountpoints; guestfs_mount_ro;
+    guestfs_umount_all; guestfs_close; guestfs_set_trace; guestfs_exists;
+    guestfs_is_file; guestfs_read_file;
+  local: *;
+};
